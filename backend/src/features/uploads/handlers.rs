@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use crate::{
     error::AppError,
     features::{
-        catalog::dto::{ImageObject, MediaAssetDto, MediaKind, VideoChunkDto, },
+        catalog::dto::{ImageObject, MediaAssetDto, MediaKind, VideoChunkDto, parse_images, },
         uploads::dto::{ImageUploadResponse, MediaUploadResponse},
         media_delivery::handlers::build_chunk_metadata,
         tracks::model::{

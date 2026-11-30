@@ -29,3 +29,10 @@ pub struct AuthTokenResponse {
     pub expires_in: u64,
     pub user: UserResponse,
 }
+
+#[derive(Debug, Deserialize)]
+pub struct RegisterDto {
+    pub email: String,
+    pub password: String,
+    pub display_name: String,
+}

@@ -8,3 +8,6 @@ pub mod studio;
 pub mod auth;
 pub mod admin;
 pub mod webrtc_signaling;
+pub mod albums;
+pub mod dm;
+pub mod tickets;

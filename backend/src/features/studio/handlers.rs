@@ -4,9 +4,10 @@ use sea_orm::EntityTrait;
 use crate::{
     error::AppError,
     features::{
-        catalog::dto::{MediaKind, PublishStatus, SourceKind},
+        catalog::dto::{MediaKind, PublishStatus, SourceKind, parse_images},
         studio::dto::StudioReleaseDto,
         tracks::model::Entity as Track,
+        albums::handlers::{ parse_publish_status }
     },
     state::AppState,
 };
@@ -32,9 +33,7 @@ fn parse_source_kind(raw: &str) -> SourceKind {
 pub async fn list_releases(
     State(state): State<AppState>,
 ) -> Result<Json<Vec<StudioReleaseDto>>, AppError> {
-    // Cuando conectemos auth/roles: filtrar por owner_id del usuario autenticado (o todo si es ADMIN)
     let tracks = Track::find().all(&state.db).await?;
-
     let releases = tracks
         .into_iter()
         .map(|t| StudioReleaseDto {
@@ -43,10 +42,10 @@ pub async fn list_releases(
             artist: t.artist,
             media_kind: parse_media_kind(&t.media_kind),
             source_kind: parse_source_kind(&t.source_kind),
-            status: PublishStatus::Published,
+            status: parse_publish_status(&t.status),
             duration_secs: t.duration_secs,
             is_ad: t.is_ad,
-            images: Vec::new(),
+            images: parse_images(&t.images),
         })
         .collect();
 

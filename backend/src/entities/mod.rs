@@ -1,4 +1,9 @@
+pub mod albums;
 pub mod music_room;
 pub mod user;
 pub mod track;
 pub mod track_asset;
+pub mod track_lyric;
+pub mod direct_message;
+pub mod ticket;
+pub mod ticket_message;

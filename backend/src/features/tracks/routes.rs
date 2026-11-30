@@ -4,8 +4,10 @@ use axum::{
 };
 
 use crate::{
+    features::tracks::handlers::{
+        create, delete as delete_track, enhance, get_by_id, list, update, moderate
+    },
     state::AppState,
-    features::tracks::handlers::{create, get_by_id, list, update, delete as delete_track},
 };
 
 pub fn routes() -> Router<AppState> {
@@ -15,4 +17,6 @@ pub fn routes() -> Router<AppState> {
         .route("/tracks/{id}", get(get_by_id))
         .route("/tracks/{id}", patch(update))
         .route("/tracks/{id}", delete(delete_track))
+        .route("/tracks/{id}/enhance", post(enhance))
+        .route("/tracks/{id}/moderate", post(moderate))
 }
