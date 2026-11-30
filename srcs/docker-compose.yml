@@ -82,45 +82,84 @@ services:
       - music_rooms_net
 
   backend:
-      container_name: backend
-      build:
-        context: ../backend
-        dockerfile: Dockerfile
-      image: backend
-      environment:
-        DATABASE_URL: ${DATABASE_URL}
-      restart: always
-      env_file:
-        - ../.env.example
-      depends_on:
-        - mariadb
-        - redis
-      networks:
-        - music_rooms_net
+    container_name: backend
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    image: backend
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+    restart: always
+    env_file:
+      - ../.env.example
+    depends_on:
+      - mariadb
+      - redis
+    networks:
+      - music_rooms_net
 
   frontend:
-      build:
-        context: ../frontend
-        dockerfile: Dockerfile
-      image: frontend
-      container_name: frontend
+    build:
+      context: ../frontend
+      dockerfile: Dockerfile
+    image: frontend
+    container_name: frontend
+    restart: unless-stopped
+    expose:
+      - "3000"
+    networks:
+      - music_rooms_net
+
+  dashboard:
+    build:
+      context: ../dashboard
+      dockerfile: Dockerfile
+    image: dashboard
+    container_name: dashboard
+    restart: unless-stopped
+    expose:
+      - "3000"
+    networks:
+      - music_rooms_net
+
+  ollama:
+      image: ollama/ollama:latest
+      container_name: ollama
       restart: unless-stopped
+      env_file:
+        - ../.env.example
+      volumes:
+        - ollama_data:/root/.ollama
       expose:
-        - "3000"
+        - "11434"
       networks:
         - music_rooms_net
 
-  dashboard:
-      build:
-        context: ../dashboard
-        dockerfile: Dockerfile
-      image: dashboard
-      container_name: dashboard
-      restart: unless-stopped
-      expose:
-        - "3000"
-      networks:
-        - music_rooms_net
+  ai-service:
+    build:
+      context: ../ai-service
+      dockerfile: Dockerfile
+    image: ai-service
+    container_name: ai-service
+    restart: unless-stopped
+    env_file:
+      - ../.env.example
+    environment:
+      OLLAMA_BASE_URL: http://ollama:11434
+      CHAT_MODEL: ${CHAT_MODEL:-qwen3.5:4b}
+      EMBED_MODEL: ${EMBED_MODEL:-nomic-embed-text}
+      WHISPER_BIN: ${WHISPER_BIN:-/usr/local/bin/whisper-cli}
+      WHISPER_MODEL_PATH: ${WHISPER_MODEL_PATH:-/models/ggml-small.bin}
+      REDIS_URL: redis://redis:6379/0
+    volumes:
+      - ../models:/models
+    depends_on:
+      - ollama
+      - redis
+    expose:
+      - "8000"
+    networks:
+      - music_rooms_net
 
 networks:
   music_rooms_net:
@@ -142,3 +181,6 @@ volumes:
       type: none
       o: bind
       device: ${USER_DATA_PATH}/website_files
+  ollama_data:
+    name: ollama_data
+    driver: local

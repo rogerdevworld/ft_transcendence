@@ -1,0 +1,15 @@
+use axum::{
+    routing::{get, post},
+    Router,
+};
+
+use crate::state::AppState;
+
+use super::handlers::{ask_assistant, get_my_recommendations, index_knowledge_doc};
+
+pub fn ai_routes() -> Router<AppState> {
+    Router::new()
+        .route("/rag/query", post(ask_assistant))
+        .route("/rag/documents", post(index_knowledge_doc))
+        .route("/recommendations", get(get_my_recommendations))
+}

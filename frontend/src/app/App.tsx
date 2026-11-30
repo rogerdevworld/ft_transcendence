@@ -19,6 +19,7 @@ import {
   Pause,
   PictureInPicture2,
   Play,
+  Plus,
   Radio,
   Search,
   SkipBack,
@@ -302,13 +303,13 @@ export default function App() {
         </header>
 
         <aside className="fixed bottom-[86px] left-0 top-[72px] z-20 hidden w-[76px] flex-col items-center border-r border-border bg-background py-4 md:flex">
-          <nav className="flex flex-col items-center gap-2" aria-label="Primary">
+          <nav
+            className="flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto [scrollbar-width:none]"
+            aria-label="Primary"
+          >
             <IconButton label="Home" active={activeFilter === "All"} onClick={() => setActiveFilter("All")}><Home size={20} /></IconButton>
             <IconButton label="Discover"><Sparkles size={20} /></IconButton>
             <IconButton label="Library"><Library size={20} /></IconButton>
-          </nav>
-          <div className="my-4 h-px w-8 bg-border" />
-          <div className="flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto [scrollbar-width:none]">
             {categoryCards.map(({ label, icon: CategoryIcon }) => {
               const selectedCategory =
                 activeFilter === label ||
@@ -327,8 +328,10 @@ export default function App() {
                 </IconButton>
               );
             })}
-          </div>
-          <IconButton label="Audio settings"><SlidersHorizontal size={20} /></IconButton>
+            <IconButton label="Audio settings"><SlidersHorizontal size={20} /></IconButton>
+          </nav>
+          <div className="my-3 h-px w-8 shrink-0 bg-border" />
+          <IconButton label="Add content"><Plus size={20} /></IconButton>
         </aside>
 
         <main

@@ -14,6 +14,7 @@ use tokio::net::TcpListener;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 use crate::features::auth;
 use crate::features::webrtc_signaling;
+use crate::features::ia;
 
 use crate::features::music_rooms::handlers::create;
 use crate::{config::Config, state::AppState};
@@ -80,7 +81,9 @@ async fn main() {
         .merge(crate::features::tracks::routes::routes())
         .merge(crate::features::admin::routes::routes())
         .merge(crate::features::webrtc_signaling::routes::routes())
+        .nest("/ai", crate::features::ia::ai_routes())
         .merge(auth::routes::routes());
+
 
     let app = Router::new()
         .nest("/api", api_routes)

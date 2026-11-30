@@ -12,7 +12,8 @@ export type ApiModule =
   | "auth"
   | "dm"
   | "tickets"
-  | "webrtc";
+  | "webrtc"
+  | "ai";
 
 export interface ApiEndpoint {
   id: string;
@@ -27,15 +28,15 @@ export interface ApiEndpoint {
 }
 
 /**
- * Flujo de autenticación actual (Auth 2FA + Sesión en Redis):
- * 1) POST /api/auth/login -> Valida email y password, genera un challenge 2FA de 6 dígitos
- *    en Redis (`auth:2fa:{challenge_id}`, TTL 300s, máx. 5 intentos) y responde 202 Accepted.
- * 2) POST /api/auth/verify-2fa -> Verifica `challenge_id` y `code`, consume el challenge de un
- *    solo uso, crea la sesión en Redis (`auth:session:{token}`, TTL 86400s) con `SessionData`
- *    (`user_id`, `role`) y devuelve el `access_token` (`Bearer`).
- * 3) Peticiones autenticadas -> Se envía `Authorization: Bearer <access_token>` en las cabeceras;
- *    el extractor `CurrentUser` lee la sesión desde Redis y los helpers `ensure_creator_or_admin` /
- *    `ensure_owner_or_admin` validan permisos según `UserRole`.
+- Flujo de autenticación actual (Auth 2FA + Sesión en Redis):
+- 1) POST /api/auth/login -> Valida email y password, genera un challenge 2FA de 6 dígitos
+-    en Redis (`auth:2fa:{challenge_id}`, TTL 300s, máx. 5 intentos) y responde 202 Accepted.
+- 2) POST /api/auth/verify-2fa -> Verifica `challenge_id` y `code`, consume el challenge de un
+-    solo uso, crea la sesión en Redis (`auth:session:{token}`, TTL 86400s) con `SessionData`
+-    (`user_id`, `role`) y devuelve el `access_token` (`Bearer`).
+- 3) Peticiones autenticadas -> Se envía `Authorization: Bearer <access_token>` en las cabeceras;
+-    el extractor `CurrentUser` lee la sesión desde Redis y los helpers `ensure_creator_or_admin` /
+-    `ensure_owner_or_admin` validan permisos según `UserRole`.
  */
 export const AUTH_FLOW_DOC = {
   steps: [
@@ -56,6 +57,40 @@ export const AUTH_FLOW_DOC = {
       endpoint: "Header Authorization: Bearer <token>",
       detail:
         "Resuelto en backend vía extractor CurrentUser y validado con ensure_creator_or_admin / ensure_owner_or_admin.",
+    },
+  ],
+} as const;
+
+/**
+- Microservicio local de IA (`ai-service` en red `music_rooms_net`, proxy desde `backend` en `/api/ai/*`):
+- - Embeddings y RAG: `nomic-embed-text` para vectores y similitud coseno; `qwen3.5:4b` en Ollama para generar respuestas.
+- - Recomendaciones musicales: ordena pistas candidatas según géneros, etiquetas y artistas/pistas afines.
+- - Voz a texto y traducción: convierte audio con `ffmpeg` (WAV mono 16 kHz), transcribe con `whisper.cpp` (`whisper-cli`) y opcionalmente traduce con `qwen3.5:4b`.
+ */
+export const AI_SERVICE_DOC = {
+  models: {
+    chatModel: "qwen3.5:4b",
+    embedModel: "nomic-embed-text",
+    audioEngine: "whisper.cpp (whisper-cli) + ffmpeg",
+  },
+  capabilities: [
+    {
+      name: "RAG & Knowledge Bot",
+      endpoints: ["POST /api/ai/rag/documents", "POST /api/ai/rag/query"],
+      detail:
+        "Genera embeddings con nomic-embed-text, recupera los top_k fragmentos por similitud coseno y redacta la respuesta con qwen3.5:4b.",
+    },
+    {
+      name: "Music Recommendations",
+      endpoints: ["GET /api/ai/recommendations", "POST /api/ai/recommendations"],
+      detail:
+        "Puntúa pistas candidatas según preferencias de género, etiquetas y artistas/pistas seguidas.",
+    },
+    {
+      name: "Audio Transcription & Translation",
+      endpoints: ["POST /api/ai/audio/transcribe"],
+      detail:
+        "Normaliza audio a WAV 16 kHz con ffmpeg, transcribe en local con whisper.cpp y traduce opcionalmente vía Ollama.",
     },
   ],
 } as const;
@@ -477,15 +512,14 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     description:
       "Devuelve mensajes ordenados cronológicamente entre `user_id` y `with_user_id` (query).",
     authRequired: true,
-    sampleResponse:
-      {
-        id: 1,
-        sender_id: 1,
-        receiver_id: 2,
-        body: "Hola, ¿escuchaste el nuevo tema?",
-        read_at: null,
-        created_at: "2026-11-28T20:00:00Z",
-      },
+    sampleResponse: {
+      id: 1,
+      sender_id: 1,
+      receiver_id: 2,
+      body: "Hola, ¿escuchaste el nuevo tema?",
+      read_at: null,
+      created_at: "2026-11-28T20:00:00Z",
+    },
   },
   {
     id: "dm-send",
@@ -558,11 +592,11 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       "Lista tickets filtrables por `user_id`, `status`, `track_id` o `album_id` junto con sus mensajes.",
     authRequired: true,
     sampleResponse: {
-        id: 1,
-        subject: "Corte de audio en minuto 1:20",
-        status: "BOT_ANSWERED",
-        messages: [],
-      },
+      id: 1,
+      subject: "Corte de audio en minuto 1:20",
+      status: "BOT_ANSWERED",
+      messages: [],
+    },
   },
   {
     id: "tickets-detail",
@@ -670,5 +704,87 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       available_resources: ["track-4"],
     },
     sampleResponse: { delivered: true, scope: "swarm" },
+  },
+
+  // AI SERVICE (RAG, RECOMMENDATIONS & AUDIO)
+  {
+    id: "ai-rag-ingest",
+    module: "ai",
+    method: "POST",
+    path: "/api/ai/rag/documents",
+    summary: "Ingestar documento de conocimiento con embedding",
+    description:
+      "Calcula el embedding del documento con `nomic-embed-text` vía `ai-service` y lo almacena para búsquedas RAG.",
+    authRequired: true,
+    sampleBody: {
+      id: "doc-rooms-1",
+      title: "Reglas de salas de música",
+      content:
+        "En Music Room cada sala permite escuchar pistas compartidas, chatear en tiempo real y pedir recomendaciones.",
+      category: "rooms",
+    },
+    sampleResponse: {
+      id: "doc-rooms-1",
+      dimensions: 768,
+      stored: true,
+    },
+  },
+  {
+    id: "ai-rag-query",
+    module: "ai",
+    method: "POST",
+    path: "/api/ai/rag/query",
+    summary: "Consultar asistente RAG de Music Room",
+    description:
+      "Vectoriza la pregunta, recupera los `top_k` documentos más similares por coseno y genera una respuesta con `qwen3.5:4b`.",
+    authRequired: false,
+    sampleBody: {
+      question: "¿Qué se puede hacer en las salas de Music Room?",
+      top_k: 3,
+      category: "rooms",
+    },
+    sampleResponse: {
+      answer:
+        "En las salas de Music Room puedes escuchar pistas compartidas, chatear en tiempo real y pedir recomendaciones.",
+      sources: [{ id: "doc-rooms-1", title: "Reglas de salas de música", score: 0.86 }],
+      chat_model: "qwen3.5:4b",
+      embed_model: "nomic-embed-text",
+    },
+  },
+  {
+    id: "ai-recommendations",
+    module: "ai",
+    method: "GET",
+    path: "/api/ai/recommendations",
+    summary: "Obtener recomendaciones musicales personalizadas",
+    description:
+      "Calcula recomendaciones según preferencias musicales, historial y artistas/pistas seguidas a través de `ai-service`.",
+    authRequired: false,
+    sampleResponse: {
+      recommendations: [
+        { id: 2, title: "Neon Pulse", genre: "synthwave", score: 4 },
+      ],
+      embed_model: "nomic-embed-text",
+    },
+  },
+  {
+    id: "ai-audio-transcribe",
+    module: "ai",
+    method: "POST",
+    path: "/api/ai/audio/transcribe",
+    summary: "Transcribir audio a texto y traducir opcionalmente",
+    description:
+      "Convierte el archivo de audio a WAV mono de 16 kHz con `ffmpeg`, lo transcribe con `whisper.cpp` y traduce si se indica `translate_to`.",
+    authRequired: true,
+    sampleBody: {
+      file: "<multipart binary audio>",
+      language: "es",
+      translate_to: "en",
+    },
+    sampleResponse: {
+      text: "Letra o transcripción detectada del audio",
+      translation: "Detected audio transcript or lyrics",
+      raw_output: "[00:00.000 --> 00:03.200] Letra o transcripción detectada del audio",
+    },
   },
 ];

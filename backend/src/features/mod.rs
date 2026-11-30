@@ -11,3 +11,4 @@ pub mod webrtc_signaling;
 pub mod albums;
 pub mod dm;
 pub mod tickets;
+pub mod ia;

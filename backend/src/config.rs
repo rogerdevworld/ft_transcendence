@@ -7,6 +7,7 @@ pub struct Config {
     pub app_env: String,
     pub database_url: String,
     pub redis_url: String,
+    pub ai_service_url: String,
 }
 
 impl Config {
@@ -25,6 +26,10 @@ impl Config {
 
         let redis_url = env::var("REDIS_URL")
             .map_err(|_| String::from("Not found environment variable: REDIS_URL"))?;
+
+        let ai_service_url = env::var("AI_SERVICE_URL")
+            .unwrap_or_else(|_| String::from("http://ai-service:8000"));
+
         tracing::debug!("DATABASE_URL cargada correctamente");
 
         Ok(Self {
@@ -33,6 +38,7 @@ impl Config {
             app_env,
             database_url,
             redis_url,
+            ai_service_url,
         })
     }
 
