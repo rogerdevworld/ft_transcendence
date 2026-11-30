@@ -1,0 +1,121 @@
+export interface AuthUser {
+  id: string | number;
+  email?: string;
+  username?: string;
+  display_name?: string;
+  role?: string;
+  [key: string]: unknown;
+}
+
+export interface LoginChallengeResponse {
+  challenge_id: string;
+  expires_in?: number;
+}
+
+export interface Verify2faResponse {
+  access_token: string;
+  user: AuthUser;
+}
+
+export interface RegisterPayload {
+  email: string;
+  password: string;
+  display_name: string;
+}
+
+export interface RegisterResponse {
+  access_token?: string;
+  user?: AuthUser;
+  challenge_id?: string;
+  message?: string;
+}
+
+const TOKEN_KEY = 'access_token';
+const USER_KEY = 'current_user';
+
+export async function loginWithCredentials(payload: {
+  email: string;
+  password: string;
+}): Promise<LoginChallengeResponse> {
+  const res = await fetch('/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.message || err.error || 'Credenciales inválidas');
+  }
+
+  return res.json();
+}
+
+export async function verifyTwoFactor(payload: {
+  challenge_id: string;
+  code: string;
+}): Promise<Verify2faResponse> {
+  const res = await fetch('/api/auth/verify-2fa', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.message || err.error || 'Código 2FA inválido o caducado');
+  }
+
+  const data: Verify2faResponse = await res.json();
+  if (typeof window !== 'undefined') {
+    localStorage.setItem(TOKEN_KEY, data.access_token);
+    localStorage.setItem(USER_KEY, JSON.stringify(data.user));
+  }
+  return data;
+}
+
+export async function registerAccount(payload: RegisterPayload): Promise<RegisterResponse> {
+  const res = await fetch('/api/users', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.message || err.error || 'No se pudo crear la cuenta');
+  }
+
+  const data: RegisterResponse = await res.json().catch(() => ({}));
+
+  if (typeof window !== 'undefined' && data.access_token) {
+    localStorage.setItem(TOKEN_KEY, data.access_token);
+    if (data.user) {
+      localStorage.setItem(USER_KEY, JSON.stringify(data.user));
+    }
+  }
+
+  return data;
+}
+
+export function getAccessToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  return localStorage.getItem(TOKEN_KEY);
+}
+
+export function getCurrentUser(): AuthUser | null {
+  if (typeof window === 'undefined') return null;
+  const raw = localStorage.getItem(USER_KEY);
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as AuthUser;
+  } catch {
+    return null;
+  }
+}
+
+export function clearSession(): void {
+  if (typeof window === 'undefined') return;
+  localStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem(USER_KEY);
+}
