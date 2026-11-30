@@ -27,11 +27,11 @@ down:
 
 clean: down
 	@echo "$(RED)Limpiando imágenes y redes de Docker...$(RESET)"
-	$(DOCKER_COMPOSE) down --volume --remove-orphans
+	$(DOCKER_COMPOSE) down --volumes --remove-orphans
 
 fclean: clean
 	@echo "$(RED)Borrando volúmenes y datos físicos en $(DATA_PATH)...$(RESET)"
-	$(DOCKER_COMPOSE) down --volume --remove-orphans
+	$(DOCKER_COMPOSE) down --volumes --remove-orphans
 	@sudo rm -rf $(DATA_PATH)
 
 re: fclean all

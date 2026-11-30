@@ -110,6 +110,18 @@ services:
       networks:
         - music_rooms_net
 
+  dashboard:
+      build:
+        context: ../dashboard
+        dockerfile: Dockerfile
+      image: dashboard
+      container_name: dashboard
+      restart: unless-stopped
+      expose:
+        - "3000"
+      networks:
+        - music_rooms_net
+
 networks:
   music_rooms_net:
     name: music_rooms_net
@@ -117,12 +129,14 @@ networks:
 
 volumes:
   db_data:
+    name: db_data
     driver: local
     driver_opts:
       type: none
       o: bind
       device: ${USER_DATA_PATH}/db_data
   website_files:
+    name: website_file
     driver: local
     driver_opts:
       type: none
