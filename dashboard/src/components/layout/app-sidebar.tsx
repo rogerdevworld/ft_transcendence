@@ -47,6 +47,7 @@ import {
   MessageSquare,
   Package,
   Palette,
+  Settings2,
   Sparkles,
   UsersRound,
   type LucideIcon
@@ -60,6 +61,7 @@ type CurrentUserData = {
   id?: number;
   email?: string;
   display_name?: string;
+  role?: string;
   subscription_plan?: string;
   images?: UserImage[];
 };
@@ -183,20 +185,44 @@ const avatarUrl = user?.images?.[0]?.url;
                 <ChevronDown className='ml-auto size-4 group-data-[collapsible=icon]:hidden' />
               </DropdownMenuTrigger>
               <DropdownMenuContent
-                className='w-(--anchor-width) min-w-56 rounded-lg'
+                className='dark w-(--anchor-width) min-w-56 rounded-lg border-white/15 bg-[#090909] text-[#f5f5f2]'
                 side='bottom'
                 align='end'
                 sideOffset={4}
               >
                 <DropdownMenuGroup>
                   <DropdownMenuLabel className='p-0 font-normal'>
-                    <div className='text-muted-foreground px-1 py-1.5 text-sm'>
-                      Sign in to manage your account Normal
+                    <div className='flex flex-col gap-1 px-2 py-2'>
+                      <span className='truncate text-sm font-medium text-white'>
+                        {user?.display_name || user?.email || 'Admin account'}
+                      </span>
+                      {user?.email && (
+                        <span className='truncate text-xs text-white/55'>{user.email}</span>
+                      )}
+                      <span className='text-[10px] uppercase tracking-wider text-white/45'>
+                        {[user?.role, user?.subscription_plan].filter(Boolean).join(' · ') || 'ADMIN'}
+                      </span>
                     </div>
                   </DropdownMenuLabel>
                 </DropdownMenuGroup>
                 <DropdownMenuSeparator />
                 <DropdownMenuGroup>
+                  <DropdownMenuItem
+                    render={
+                      <Link href='/account' aria-label='My profile' />
+                    }
+                  >
+                    <CircleUserRound className='mr-2 size-4' strokeWidth={1.75} />
+                    My profile
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    render={
+                      <Link href='/account#settings' aria-label='Account settings' />
+                    }
+                  >
+                    <Settings2 className='mr-2 size-4' strokeWidth={1.75} />
+                    Account settings
+                  </DropdownMenuItem>
                   <DropdownMenuItem onClick={() => router.push('/notifications')}>
                     <Bell className='mr-2 size-4' strokeWidth={1.75} />
                     Notifications

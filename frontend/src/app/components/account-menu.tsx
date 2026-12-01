@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   BadgeCheck,
   CircleUserRound,
@@ -19,21 +19,15 @@ import {
   DialogContent,
 } from "@/app/components/ui/dialog";
 import { AuthPage } from "@/app/components/auth-page";
-import { UserProfile } from "@/app/components/user-profile";
 import {
   clearSession,
   getCurrentUser,
   type AuthUser,
 } from "@/lib/auth-api";
 
-export function AccountMenu() {
+export function AccountMenu({ onOpenProfile }: { onOpenProfile: () => void }) {
   const [user, setUser] = useState<AuthUser | null>(() => getCurrentUser());
   const [loginOpen, setLoginOpen] = useState(false);
-  const [profileOpen, setProfileOpen] = useState(false);
-
-  const handleProfileUpdated = useCallback((updatedUser: AuthUser) => {
-    setUser(updatedUser);
-  }, []);
 
   useEffect(() => {
     const syncSession = () => setUser(getCurrentUser());
@@ -74,7 +68,11 @@ export function AccountMenu() {
             )}
           </button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" sideOffset={10} className="w-72 rounded-xl p-2">
+        <DropdownMenuContent
+          align="end"
+          sideOffset={10}
+          className="dark w-72 rounded-xl border-white/15 bg-[#090909] p-2 text-[#f5f5f2]"
+        >
           <DropdownMenuLabel className="px-2 py-2 font-normal">
             {user ? (
               <div className="flex items-center gap-3">
@@ -120,7 +118,7 @@ export function AccountMenu() {
           <DropdownMenuSeparator />
           {user ? (
             <>
-              <DropdownMenuItem onSelect={() => setProfileOpen(true)}>
+              <DropdownMenuItem onSelect={onOpenProfile}>
                 <CircleUserRound />
                 Mi perfil
               </DropdownMenuItem>
@@ -160,13 +158,6 @@ export function AccountMenu() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={profileOpen} onOpenChange={setProfileOpen}>
-        <DialogContent className="!fixed !inset-0 !left-0 !top-0 !z-[60] !grid !h-dvh !w-full !max-w-none !translate-x-0 !translate-y-0 !place-items-center !gap-0 !overflow-y-auto !rounded-none !border-0 !bg-background !p-5 !shadow-none sm:!p-10 [&>button]:!fixed [&>button]:!right-5 [&>button]:!top-5 [&>button]:!z-[70]">
-          <div className="max-h-full w-full overflow-y-auto py-6">
-            <UserProfile onProfileUpdated={handleProfileUpdated} />
-          </div>
-        </DialogContent>
-      </Dialog>
     </>
   );
 }

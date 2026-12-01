@@ -34,6 +34,7 @@ import {
 } from "lucide-react";
 import { ImageWithFallback } from "@/app/components/figma/ImageWithFallback";
 import { AccountMenu } from "@/app/components/account-menu";
+import { UserProfile } from "@/app/components/user-profile";
 
 type MediaItem = {
   title: string;
@@ -254,6 +255,7 @@ export default function App() {
   const [muted, setMuted] = useState(false);
   const [liked, setLiked] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(true);
+  const [profileOpen, setProfileOpen] = useState(false);
 
   const visibleItems = useMemo(() => {
     return items.filter((item) => {
@@ -360,7 +362,11 @@ export default function App() {
                 <Bell size={18} />
               </IconButton>
             </div>
-            <AccountMenu />
+            <AccountMenu
+              onOpenProfile={() => {
+                setProfileOpen(true);
+              }}
+            />
           </div>
         </header>
 
@@ -404,6 +410,10 @@ export default function App() {
           }`}
         >
           <div className="mx-auto max-w-[1500px] px-4 pb-14 pt-5 md:px-7">
+            {profileOpen ? (
+              <UserProfile onClose={() => setProfileOpen(false)} />
+            ) : (
+              <>
             <div className="mb-7 flex items-center gap-2 overflow-x-auto pb-1 [scrollbar-width:none]">
               {filters.map((filter) => (
                 <button
@@ -508,7 +518,8 @@ export default function App() {
                 progress={shelf.type === "Series"}
               />
             ))}
-
+              </>
+            )}
           </div>
         </main>
 

@@ -1,5 +1,14 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { BadgeCheck, CircleUserRound, FileAudio, Upload } from "lucide-react";
+import {
+  BadgeCheck,
+  ChevronLeft,
+  CircleUserRound,
+  FileAudio,
+  Settings2,
+  Upload,
+  UserRound,
+  type LucideIcon,
+} from "lucide-react";
 import { Button } from "@/app/components/ui/button";
 import { Input } from "@/app/components/ui/input";
 import { Label } from "@/app/components/ui/label";
@@ -23,6 +32,8 @@ const MEDIA_KINDS: StudioRelease["media_kind"][] = [
   "AUDIOBOOK",
 ];
 
+type ProfileSection = "profile" | "creator" | "settings";
+
 function isCreatorRole(role?: string): boolean {
   return ["ARTIST", "CREATOR", "ADMIN"].includes(role?.toUpperCase() ?? "");
 }
@@ -38,11 +49,8 @@ function formatDuration(seconds: number): string {
   return `${minutes}:${remainingSeconds.toString().padStart(2, "0")}`;
 }
 
-export function UserProfile({
-  onProfileUpdated,
-}: {
-  onProfileUpdated: (user: AuthUser) => void;
-}) {
+export function UserProfile({ onClose }: { onClose: () => void }) {
+  const [activeSection, setActiveSection] = useState<ProfileSection>("profile");
   const [profile, setProfile] = useState<AuthUser | null>(null);
   const [displayName, setDisplayName] = useState("");
   const [country, setCountry] = useState("");
@@ -86,7 +94,6 @@ export function UserProfile({
         setCountry(user.country ?? "");
         setMediaArtist(user.display_name ?? "");
         saveCurrentUser(user);
-        onProfileUpdated(user);
 
         if (isCreatorRole(user.role)) {
           setReleasesLoading(true);
@@ -110,7 +117,7 @@ export function UserProfile({
     return () => {
       active = false;
     };
-  }, [onProfileUpdated]);
+  }, []);
 
   async function saveProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -141,7 +148,6 @@ export function UserProfile({
       setCountry(updated.country ?? "");
       setAvatarFile(null);
       saveCurrentUser(updated);
-      onProfileUpdated(updated);
       setProfileNotice("Tu perfil se ha actualizado.");
     } catch (error) {
       setProfileError(errorMessage(error));
@@ -192,245 +198,372 @@ export function UserProfile({
 
   const avatarUrl = profile?.images?.[0]?.url;
   const creator = isCreatorRole(profile?.role);
+  const sections: { id: ProfileSection; label: string; icon: LucideIcon }[] = [
+    { id: "profile", label: "Perfil personal", icon: UserRound },
+    ...(creator ? [{ id: "creator" as const, label: "Crear contenido", icon: Upload }] : []),
+    { id: "settings", label: "Ajustes de cuenta", icon: Settings2 },
+  ];
 
   return (
-    <div className="mx-auto w-full max-w-4xl">
-      <header className="mb-7 border-b border-border pb-5">
-        <p className="font-[DM_Mono] text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
-          Cuenta / Perfil personal
-        </p>
-        <h2 className="mt-2 text-3xl font-semibold tracking-[-0.05em]">Mi perfil</h2>
-        <p className="mt-2 max-w-xl text-sm text-muted-foreground">
-          Gestiona tu información personal y, si eres creador, tus archivos y lanzamientos.
-        </p>
+    <div className="mx-auto w-full max-w-[1500px] text-[#f5f5f2]">
+      <header className="mb-6 flex items-start justify-between gap-4 border-b border-white/15 pb-5">
+        <div>
+          <p className="font-[DM_Mono] text-[10px] uppercase tracking-[0.2em] text-white/50">
+            Cuenta / Personal
+          </p>
+          <h2 className="mt-2 text-3xl font-semibold tracking-[-0.05em]">Mi cuenta</h2>
+          <p className="mt-2 max-w-xl text-sm text-white/60">
+            Perfil, contenido y ajustes en un solo lugar.
+          </p>
+        </div>
+        <Button
+          type="button"
+          variant="ghost"
+          onClick={onClose}
+          className="shrink-0 text-white/75 hover:bg-white/10 hover:text-white"
+        >
+          <ChevronLeft size={16} />
+          <span className="hidden sm:inline">Volver a explorar</span>
+        </Button>
       </header>
 
-      {profileLoading ? (
-        <p className="py-12 text-center text-sm text-muted-foreground">Cargando tu perfil…</p>
-      ) : profileError && !profile ? (
-        <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">
-          {profileError}
-        </p>
-      ) : profile ? (
-        <div className="space-y-8">
-          <section className="grid gap-6 md:grid-cols-[220px_1fr]">
-            <div className="flex flex-col items-center rounded-xl border border-border bg-secondary/30 p-6 text-center">
-              <div className="mb-4 grid size-24 place-items-center overflow-hidden rounded-full border border-border bg-secondary text-foreground">
-                {avatarUrl ? (
-                  <img src={avatarUrl} alt="Avatar actual" className="size-full object-cover" />
-                ) : (
-                  <CircleUserRound size={42} strokeWidth={1.2} />
-                )}
-              </div>
-              <p className="max-w-full truncate text-sm font-semibold">
-                {displayName || profile.email}
-              </p>
-              <p className="mt-1 text-xs text-muted-foreground">{profile.email}</p>
-              <div className="mt-4 flex flex-wrap justify-center gap-2">
-                {profile.role && (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-border px-2.5 py-1 font-[DM_Mono] text-[10px] uppercase">
-                    <BadgeCheck size={12} />
-                    {profile.role}
-                  </span>
-                )}
-                {profile.subscription_plan && (
-                  <span className="rounded-full border border-border px-2.5 py-1 font-[DM_Mono] text-[10px] uppercase">
-                    {profile.subscription_plan}
-                  </span>
-                )}
-              </div>
-            </div>
+      <div className="grid gap-6 lg:grid-cols-[210px_minmax(0,1fr)]">
+        <nav
+          aria-label="Navegación de cuenta"
+          className="flex gap-2 overflow-x-auto border-b border-white/15 pb-2 lg:flex-col lg:overflow-visible lg:border-b-0 lg:border-r lg:pb-0 lg:pr-5"
+        >
+          {sections.map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setActiveSection(id)}
+              aria-current={activeSection === id ? "page" : undefined}
+              className={`flex shrink-0 items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm transition ${
+                activeSection === id
+                  ? "bg-white text-black"
+                  : "text-white/65 hover:bg-white/10 hover:text-white"
+              }`}
+            >
+              <Icon size={17} />
+              {label}
+            </button>
+          ))}
+        </nav>
 
-            <form onSubmit={saveProfile} className="space-y-5 rounded-xl border border-border p-5 md:p-6">
-              <div>
-                <h3 className="text-base font-semibold">Información personal</h3>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  El email, el rol y el plan son de solo lectura.
-                </p>
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="profile-display-name">Nombre visible</Label>
-                <Input
-                  id="profile-display-name"
-                  value={displayName}
-                  onChange={(event) => setDisplayName(event.target.value)}
-                  maxLength={100}
-                  required
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="profile-country">País (código ISO)</Label>
-                <Input
-                  id="profile-country"
-                  value={country}
-                  onChange={(event) => setCountry(event.target.value)}
-                  placeholder="ES"
-                  maxLength={2}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="profile-email">Email</Label>
-                <Input id="profile-email" value={profile.email ?? ""} readOnly disabled />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="profile-avatar">Avatar (JPEG, PNG o WebP; máximo 10 MB)</Label>
-                <Input
-                  id="profile-avatar"
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  onChange={(event) => {
-                    const file = event.currentTarget.files?.[0] ?? null;
-                    setAvatarFile(file);
-                    if (file && file.size > MAX_IMAGE_BYTES) {
-                      setProfileError("La imagen supera el límite de 10 MB.");
-                    } else {
-                      setProfileError(null);
-                    }
-                  }}
-                />
-                {avatarFile && (
-                  <p className="text-xs text-muted-foreground">Nuevo avatar: {avatarFile.name}</p>
-                )}
-              </div>
-              {profileError && (
-                <p role="alert" className="text-sm text-destructive">{profileError}</p>
-              )}
-              {profileNotice && (
-                <p role="status" className="text-sm text-emerald-600">{profileNotice}</p>
-              )}
-              <Button type="submit" disabled={savingProfile || Boolean(avatarFile && avatarFile.size > MAX_IMAGE_BYTES)}>
-                {savingProfile ? "Guardando…" : "Guardar perfil"}
-              </Button>
-            </form>
-          </section>
+        <div className="min-w-0">
+          {profileLoading ? (
+            <p className="rounded-xl border border-white/15 bg-[#101010] p-8 text-center text-sm text-white/60">
+              Cargando tu perfil…
+            </p>
+          ) : profileError && !profile ? (
+            <p
+              role="alert"
+              className="rounded-xl border border-red-400/30 bg-red-950/30 p-4 text-sm text-red-200"
+            >
+              {profileError}
+            </p>
+          ) : profile ? (
+            <>
+              {activeSection === "profile" && (
+                <section className="grid gap-5 xl:grid-cols-[minmax(220px,0.65fr)_minmax(0,1.35fr)]">
+                  <div className="flex flex-col items-center justify-center rounded-xl border border-white/15 bg-[#101010] p-6 text-center">
+                    <div className="mb-4 grid size-24 place-items-center overflow-hidden rounded-full border border-white/15 bg-[#1a1a1a] text-white">
+                      {avatarUrl ? (
+                        <img src={avatarUrl} alt="Avatar actual" className="size-full object-cover" />
+                      ) : (
+                        <CircleUserRound size={42} strokeWidth={1.2} />
+                      )}
+                    </div>
+                    <p className="max-w-full truncate text-sm font-semibold">
+                      {displayName || profile.email}
+                    </p>
+                    <p className="mt-1 text-xs text-white/55">{profile.email}</p>
+                    <div className="mt-4 flex flex-wrap justify-center gap-2">
+                      {profile.role && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-white/15 px-2.5 py-1 font-[DM_Mono] text-[10px] uppercase text-white/75">
+                          <BadgeCheck size={12} />
+                          {profile.role}
+                        </span>
+                      )}
+                      {profile.subscription_plan && (
+                        <span className="rounded-full border border-white/15 px-2.5 py-1 font-[DM_Mono] text-[10px] uppercase text-white/75">
+                          {profile.subscription_plan}
+                        </span>
+                      )}
+                    </div>
+                  </div>
 
-          {creator && (
-            <section className="space-y-5 border-t border-border pt-7">
-              <div>
-                <p className="font-[DM_Mono] text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
-                  Creator studio
-                </p>
-                <h3 className="mt-2 text-2xl font-semibold tracking-[-0.04em]">Tus archivos</h3>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  Sube audio, podcasts, audiolibros o vídeo. El límite por archivo es 500 MB.
-                </p>
-              </div>
-
-              <form onSubmit={submitMedia} className="grid gap-4 rounded-xl border border-border p-5 md:grid-cols-2 md:p-6">
-                <div className="space-y-2">
-                  <Label htmlFor="media-title">Título</Label>
-                  <Input
-                    id="media-title"
-                    value={mediaTitle}
-                    onChange={(event) => setMediaTitle(event.target.value)}
-                    required
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="media-artist">Artista o creador</Label>
-                  <Input
-                    id="media-artist"
-                    value={mediaArtist}
-                    onChange={(event) => setMediaArtist(event.target.value)}
-                    required
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="media-kind">Tipo de contenido</Label>
-                  <select
-                    id="media-kind"
-                    value={mediaKind}
-                    onChange={(event) => {
-                      const kind = MEDIA_KINDS.find((value) => value === event.currentTarget.value);
-                      if (kind) setMediaKind(kind);
-                    }}
-                    className="border-input bg-input-background h-9 w-full rounded-md border px-3 text-sm"
+                  <form
+                    onSubmit={saveProfile}
+                    className="space-y-5 rounded-xl border border-white/15 bg-[#101010] p-5 md:p-6"
                   >
-                    <option value="AUDIO">Música / audio</option>
-                    <option value="VIDEO">Vídeo</option>
-                    <option value="PODCAST">Podcast</option>
-                    <option value="AUDIOBOOK">Audiolibro</option>
-                  </select>
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="media-file">Archivo de audio o vídeo</Label>
-                  <Input
-                    id="media-file"
-                    type="file"
-                    accept="audio/*,video/*"
-                    onChange={(event) => {
-                      const file = event.currentTarget.files?.[0] ?? null;
-                      setMediaFile(file);
-                      setMediaError(
-                        file && file.size > MAX_MEDIA_BYTES
-                          ? "El archivo supera el límite de 500 MB."
-                          : null,
-                      );
-                      if (file) setMediaKind(file.type.startsWith("video/") ? "VIDEO" : "AUDIO");
-                    }}
-                  />
-                  {mediaFile && (
-                    <p className="truncate text-xs text-muted-foreground">{mediaFile.name}</p>
-                  )}
-                </div>
-                {mediaError && (
-                  <p role="alert" className="text-sm text-destructive md:col-span-2">{mediaError}</p>
-                )}
-                {mediaNotice && (
-                  <p role="status" className="text-sm text-emerald-600 md:col-span-2">{mediaNotice}</p>
-                )}
-                <div className="md:col-span-2">
-                  <Button
-                    type="submit"
-                    disabled={uploadingMedia || Boolean(mediaFile && mediaFile.size > MAX_MEDIA_BYTES)}
-                  >
-                    <Upload size={16} />
-                    {uploadingMedia ? "Subiendo…" : "Subir archivo"}
-                  </Button>
-                </div>
-              </form>
+                    <div>
+                      <h3 className="text-base font-semibold">Información personal</h3>
+                      <p className="mt-1 text-xs text-white/55">
+                        El email, el rol y el plan son de solo lectura.
+                      </p>
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="profile-display-name" className="text-white/80">
+                        Nombre visible
+                      </Label>
+                      <Input
+                        id="profile-display-name"
+                        value={displayName}
+                        onChange={(event) => setDisplayName(event.target.value)}
+                        maxLength={100}
+                        className="border-white/15 bg-[#1a1a1a] text-white focus-visible:border-white/50"
+                        required
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="profile-country" className="text-white/80">
+                        País (código ISO)
+                      </Label>
+                      <Input
+                        id="profile-country"
+                        value={country}
+                        onChange={(event) => setCountry(event.target.value)}
+                        placeholder="ES"
+                        maxLength={2}
+                        className="border-white/15 bg-[#1a1a1a] text-white placeholder:text-white/35 focus-visible:border-white/50"
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="profile-email" className="text-white/80">Email</Label>
+                      <Input
+                        id="profile-email"
+                        value={profile.email ?? ""}
+                        readOnly
+                        disabled
+                        className="border-white/10 bg-[#141414] text-white/45 disabled:opacity-100"
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="profile-avatar" className="text-white/80">
+                        Avatar (JPEG, PNG o WebP; máximo 10 MB)
+                      </Label>
+                      <Input
+                        id="profile-avatar"
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        className="border-white/15 bg-[#1a1a1a] text-white file:text-white"
+                        onChange={(event) => {
+                          const file = event.currentTarget.files?.[0] ?? null;
+                          setAvatarFile(file);
+                          if (file && file.size > MAX_IMAGE_BYTES) {
+                            setProfileError("La imagen supera el límite de 10 MB.");
+                          } else {
+                            setProfileError(null);
+                          }
+                        }}
+                      />
+                      {avatarFile && (
+                        <p className="text-xs text-white/55">Nuevo avatar: {avatarFile.name}</p>
+                      )}
+                    </div>
+                    {profileError && (
+                      <p role="alert" className="text-sm text-red-300">{profileError}</p>
+                    )}
+                    {profileNotice && (
+                      <p role="status" className="text-sm text-emerald-300">{profileNotice}</p>
+                    )}
+                    <Button
+                      type="submit"
+                      disabled={savingProfile || Boolean(avatarFile && avatarFile.size > MAX_IMAGE_BYTES)}
+                      className="bg-white text-black hover:bg-white/85"
+                    >
+                      {savingProfile ? "Guardando…" : "Guardar perfil"}
+                    </Button>
+                  </form>
+                </section>
+              )}
 
-              <div>
-                <div className="mb-3 flex items-center justify-between">
-                  <h4 className="text-sm font-semibold">Mis lanzamientos</h4>
-                  {releasesLoading && (
-                    <span className="text-xs text-muted-foreground">Actualizando…</span>
-                  )}
-                </div>
-                {releasesError && (
-                  <p role="alert" className="mb-3 text-sm text-destructive">{releasesError}</p>
-                )}
-                {!releasesLoading && releases.length === 0 && !releasesError ? (
-                  <p className="rounded-lg border border-dashed border-border p-5 text-sm text-muted-foreground">
-                    Todavía no has subido ningún archivo.
+              {activeSection === "creator" && creator && (
+                <section className="space-y-5">
+                  <div>
+                    <p className="font-[DM_Mono] text-[10px] uppercase tracking-[0.2em] text-white/50">
+                      Creator studio
+                    </p>
+                    <h3 className="mt-2 text-2xl font-semibold tracking-[-0.04em]">
+                      Crear contenido
+                    </h3>
+                    <p className="mt-1 text-sm text-white/60">
+                      Sube audio, podcasts, audiolibros o vídeo. Máximo 500 MB por archivo.
+                    </p>
+                  </div>
+
+                  <form
+                    onSubmit={submitMedia}
+                    className="grid gap-4 rounded-xl border border-white/15 bg-[#101010] p-5 md:grid-cols-2 md:p-6"
+                  >
+                    <div className="space-y-2">
+                      <Label htmlFor="media-title" className="text-white/80">Título</Label>
+                      <Input
+                        id="media-title"
+                        value={mediaTitle}
+                        onChange={(event) => setMediaTitle(event.target.value)}
+                        className="border-white/15 bg-[#1a1a1a] text-white"
+                        required
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="media-artist" className="text-white/80">
+                        Artista o creador
+                      </Label>
+                      <Input
+                        id="media-artist"
+                        value={mediaArtist}
+                        onChange={(event) => setMediaArtist(event.target.value)}
+                        className="border-white/15 bg-[#1a1a1a] text-white"
+                        required
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="media-kind" className="text-white/80">
+                        Tipo de contenido
+                      </Label>
+                      <select
+                        id="media-kind"
+                        value={mediaKind}
+                        onChange={(event) => {
+                          const kind = MEDIA_KINDS.find(
+                            (value) => value === event.currentTarget.value,
+                          );
+                          if (kind) setMediaKind(kind);
+                        }}
+                        className="h-9 w-full rounded-md border border-white/15 bg-[#1a1a1a] px-3 text-sm text-white"
+                      >
+                        <option value="AUDIO">Música / audio</option>
+                        <option value="VIDEO">Vídeo</option>
+                        <option value="PODCAST">Podcast</option>
+                        <option value="AUDIOBOOK">Audiolibro</option>
+                      </select>
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="media-file" className="text-white/80">
+                        Archivo de audio o vídeo
+                      </Label>
+                      <Input
+                        id="media-file"
+                        type="file"
+                        accept="audio/*,video/*"
+                        className="border-white/15 bg-[#1a1a1a] text-white file:text-white"
+                        onChange={(event) => {
+                          const file = event.currentTarget.files?.[0] ?? null;
+                          setMediaFile(file);
+                          setMediaError(
+                            file && file.size > MAX_MEDIA_BYTES
+                              ? "El archivo supera el límite de 500 MB."
+                              : null,
+                          );
+                          if (file) {
+                            setMediaKind(file.type.startsWith("video/") ? "VIDEO" : "AUDIO");
+                          }
+                        }}
+                      />
+                      {mediaFile && (
+                        <p className="truncate text-xs text-white/55">{mediaFile.name}</p>
+                      )}
+                    </div>
+                    {mediaError && (
+                      <p role="alert" className="text-sm text-red-300 md:col-span-2">
+                        {mediaError}
+                      </p>
+                    )}
+                    {mediaNotice && (
+                      <p role="status" className="text-sm text-emerald-300 md:col-span-2">
+                        {mediaNotice}
+                      </p>
+                    )}
+                    <div className="md:col-span-2">
+                      <Button
+                        type="submit"
+                        disabled={uploadingMedia || Boolean(mediaFile && mediaFile.size > MAX_MEDIA_BYTES)}
+                        className="bg-white text-black hover:bg-white/85"
+                      >
+                        <Upload size={16} />
+                        {uploadingMedia ? "Subiendo…" : "Subir archivo"}
+                      </Button>
+                    </div>
+                  </form>
+
+                  <div>
+                    <div className="mb-3 flex items-center justify-between">
+                      <h4 className="text-sm font-semibold">Mis lanzamientos</h4>
+                      {releasesLoading && (
+                        <span className="text-xs text-white/55">Actualizando…</span>
+                      )}
+                    </div>
+                    {releasesError && (
+                      <p role="alert" className="mb-3 text-sm text-red-300">{releasesError}</p>
+                    )}
+                    {!releasesLoading && releases.length === 0 && !releasesError ? (
+                      <p className="rounded-lg border border-dashed border-white/20 p-5 text-sm text-white/55">
+                        Todavía no has subido ningún archivo.
+                      </p>
+                    ) : (
+                      releases.length > 0 && (
+                        <ul className="divide-y divide-white/10 rounded-lg border border-white/15 bg-[#101010]">
+                          {releases.map((release) => (
+                            <li key={release.id} className="flex items-center justify-between gap-4 p-4">
+                              <div className="flex min-w-0 items-center gap-3">
+                                <FileAudio className="shrink-0 text-white/55" size={18} />
+                                <div className="min-w-0">
+                                  <p className="truncate text-sm font-medium">{release.title}</p>
+                                  <p className="truncate text-xs text-white/55">
+                                    {release.artist} · {release.media_kind} · {formatDuration(release.duration_secs)}
+                                  </p>
+                                </div>
+                              </div>
+                              <span className="shrink-0 rounded-full border border-white/15 px-2.5 py-1 font-[DM_Mono] text-[10px] uppercase text-white/70">
+                                {release.status}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      )
+                    )}
+                  </div>
+                </section>
+              )}
+
+              {activeSection === "settings" && (
+                <section className="space-y-5">
+                  <div>
+                    <p className="font-[DM_Mono] text-[10px] uppercase tracking-[0.2em] text-white/50">
+                      Cuenta / Preferencias
+                    </p>
+                    <h3 className="mt-2 text-2xl font-semibold tracking-[-0.04em]">
+                      Ajustes de cuenta
+                    </h3>
+                    <p className="mt-1 text-sm text-white/60">
+                      Información de cuenta protegida y opciones disponibles.
+                    </p>
+                  </div>
+                  <div className="divide-y divide-white/10 rounded-xl border border-white/15 bg-[#101010]">
+                    {[
+                      ["Email", profile.email || "No disponible"],
+                      ["Rol", profile.role || "LISTENER"],
+                      ["Plan", profile.subscription_plan || "FREE"],
+                      ["País", profile.country || "Sin especificar"],
+                      ["ID de usuario", String(profile.id)],
+                    ].map(([label, value]) => (
+                      <div key={label} className="flex flex-wrap items-center justify-between gap-2 p-4">
+                        <span className="text-sm text-white/55">{label}</span>
+                        <span className="text-sm font-medium">{value}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <p className="text-xs text-white/45">
+                    El tema de la aplicación se puede cambiar desde el control de apariencia del encabezado.
                   </p>
-                ) : (
-                  releases.length > 0 && (
-                    <ul className="divide-y divide-border rounded-lg border border-border">
-                      {releases.map((release) => (
-                        <li key={release.id} className="flex items-center justify-between gap-4 p-4">
-                          <div className="flex min-w-0 items-center gap-3">
-                            <FileAudio className="shrink-0 text-muted-foreground" size={18} />
-                            <div className="min-w-0">
-                              <p className="truncate text-sm font-medium">{release.title}</p>
-                              <p className="truncate text-xs text-muted-foreground">
-                                {release.artist} · {release.media_kind} · {formatDuration(release.duration_secs)}
-                              </p>
-                            </div>
-                          </div>
-                          <span className="shrink-0 rounded-full border border-border px-2.5 py-1 font-[DM_Mono] text-[10px] uppercase">
-                            {release.status}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  )
-                )}
-              </div>
-            </section>
-          )}
+                </section>
+              )}
+            </>
+          ) : null}
         </div>
-      ) : null}
+      </div>
     </div>
   );
 }

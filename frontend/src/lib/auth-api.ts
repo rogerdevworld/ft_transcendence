@@ -63,6 +63,7 @@ function persistAccessToken(accessToken: string): void {
 
 export function saveCurrentUser(user: AuthUser): void {
   localStorage.setItem(USER_KEY, JSON.stringify(user));
+  window.dispatchEvent(new Event("auth-session-changed"));
 }
 
 async function responseError(response: Response, fallback: string): Promise<Error> {

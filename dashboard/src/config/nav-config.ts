@@ -162,16 +162,16 @@ export const navGroups: NavGroup[] = [
         isActive: true,
         items: [
           {
+            title: 'My profile',
+            url: '/account',
+            icon: 'account',
+            shortcut: ['a', 'c']
+          },
+          {
             title: 'Notifications',
             url: '/notifications',
             icon: 'notification',
             shortcut: ['n', 'n']
-          },
-          {
-            title: 'Login',
-            shortcut: ['l', 'l'],
-            url: '/login',
-            icon: 'login'
           }
         ]
       }
