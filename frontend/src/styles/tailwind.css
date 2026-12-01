@@ -2,3 +2,38 @@
 @source '../**/*.{js,ts,jsx,tsx}';
 
 @import 'tw-animate-css';
+
+.waveform-seek {
+  appearance: none;
+  background: transparent;
+}
+
+.waveform-seek::-webkit-slider-runnable-track {
+  height: 100%;
+  background: transparent;
+}
+
+.waveform-seek::-moz-range-track {
+  height: 100%;
+  background: transparent;
+}
+
+.waveform-seek::-webkit-slider-thumb {
+  width: 12px;
+  height: 100%;
+  appearance: none;
+  background: transparent;
+  border: 0;
+}
+
+.waveform-seek::-moz-range-thumb {
+  width: 12px;
+  height: 100%;
+  background: transparent;
+  border: 0;
+}
+
+.waveform-seek:focus-visible {
+  outline: 1px solid currentColor;
+  outline-offset: 3px;
+}

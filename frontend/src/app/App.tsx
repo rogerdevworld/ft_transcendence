@@ -140,6 +140,17 @@ function clearPlaybackSnapshot(): void {
   localStorage.removeItem(PLAYBACK_STORAGE_KEY);
 }
 
+function createWaveformBars(trackId: number): number[] {
+  let seed = trackId || 1;
+  let amplitude = 0.25;
+
+  return Array.from({ length: 240 }, () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    amplitude = amplitude * 0.62 + (seed / 0x100000000) * 0.38;
+    return 2 + Math.round(amplitude * 22);
+  });
+}
+
 const items: MediaItem[] = [
   {
     title: "Open Frequencies",
@@ -334,7 +345,9 @@ function IconButton({
       title={label}
       onClick={onClick}
       className={`grid size-10 shrink-0 place-items-center rounded-full transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 ${
-        active ? "bg-foreground text-background" : "text-muted-foreground hover:bg-secondary hover:text-foreground"
+        active
+          ? "bg-foreground text-background hover:text-red-500"
+          : "text-muted-foreground hover:bg-secondary hover:text-red-500"
       }`}
     >
       {children}
@@ -370,6 +383,10 @@ export default function App() {
   const audioRef = useRef<HTMLAudioElement>(null);
   const pendingResumeRef = useRef<number | null>(
     restoredPlayback?.currentTime ?? null,
+  );
+  const waveformBars = useMemo(
+    () => createWaveformBars(selected.trackId ?? 1),
+    [selected.trackId],
   );
 
   useEffect(() => {
@@ -672,11 +689,10 @@ export default function App() {
                   onClick={() => selectFilter(filter)}
                   className={`whitespace-nowrap rounded-full border px-4 py-2 text-xs font-semibold transition ${
                     activeFilter === filter
-                      ? "border-red-500/60 bg-foreground text-background"
+                      ? "border-transparent bg-foreground text-background"
                       : "border-border bg-transparent text-muted-foreground hover:border-foreground hover:text-foreground"
                   }`}
                 >
-                  {activeFilter === filter && <span aria-hidden className="mr-2 inline-block size-1.5 rounded-full bg-red-500" />}
                   {filter}
                 </button>
               ))}
@@ -707,9 +723,13 @@ export default function App() {
                     <button
                       onClick={() => setLiked(!liked)}
                       aria-label="Save to library"
-                      className="grid size-11 place-items-center rounded-full border border-white/40 bg-black/20 transition hover:border-white"
+                      className="group grid size-11 place-items-center rounded-full border border-white/40 bg-black/20 transition hover:border-red-500/70"
                     >
-                      <Heart size={18} fill={liked ? "currentColor" : "none"} />
+                      <Heart
+                        size={18}
+                        fill={liked ? "currentColor" : "none"}
+                        className={liked ? "text-red-500" : "transition-colors group-hover:text-red-500"}
+                      />
                     </button>
                   </div>
                 </div>
@@ -792,7 +812,13 @@ export default function App() {
                 <h2 className="text-xl font-semibold leading-tight tracking-[-0.035em]">{selected.title}</h2>
                 <p className="mt-1 text-xs text-muted-foreground">{selected.creator}</p>
               </div>
-              <IconButton label="Like" active={liked} onClick={() => setLiked(!liked)}><Heart size={17} fill={liked ? "currentColor" : "none"} /></IconButton>
+              <IconButton label="Like" active={liked} onClick={() => setLiked(!liked)}>
+                <Heart
+                  size={17}
+                  fill={liked ? "currentColor" : "none"}
+                  className={liked ? "text-red-500" : ""}
+                />
+              </IconButton>
             </div>
             <div className="mt-6 rounded-lg border border-border p-4">
               <p className="font-[DM_Mono] text-[10px] uppercase tracking-[0.16em] text-muted-foreground">Up next</p>
@@ -825,18 +851,24 @@ export default function App() {
               <p className="truncate text-sm font-semibold">{selected.title}</p>
               <p className="truncate text-[11px] text-muted-foreground">{selected.creator}</p>
             </div>
-            <button onClick={() => setLiked(!liked)} aria-label="Like" className="hidden text-muted-foreground hover:text-foreground sm:block">
+            <button
+              onClick={() => setLiked(!liked)}
+              aria-label="Like"
+              className={`hidden text-muted-foreground transition-colors hover:text-red-500 sm:block ${
+                liked ? "text-red-500" : ""
+              }`}
+            >
               <Heart size={16} fill={liked ? "currentColor" : "none"} />
             </button>
           </div>
 
-          <div className="hidden flex-col items-center gap-2 md:flex">
+          <div className="hidden flex-col items-center gap-1 md:flex">
             <div className="flex items-center gap-2">
               <IconButton label="Previous"><SkipBack size={17} fill="currentColor" /></IconButton>
               <button
                 onClick={togglePlayback}
                 aria-label={playing ? "Pause" : "Play"}
-                className="grid size-10 place-items-center rounded-full bg-foreground text-background transition hover:scale-105"
+                className="grid size-10 place-items-center rounded-full bg-foreground text-background transition hover:scale-105 hover:bg-red-500 hover:text-white"
               >
                 {playing ? <Pause size={18} fill="currentColor" /> : <Play size={18} fill="currentColor" className="translate-x-px" />}
               </button>
@@ -845,21 +877,45 @@ export default function App() {
             <div className="flex w-full max-w-[520px] items-center gap-3 font-[DM_Mono] text-[9px] text-muted-foreground">
               <span>{audioSource ? formatClock(currentTime) : "18:24"}</span>
               {audioSource ? (
-                <input
-                  type="range"
-                  aria-label="Posición de reproducción"
-                  min={0}
-                  max={audioDuration || 1}
-                  value={Math.min(currentTime, audioDuration || 0)}
-                  disabled={!audioDuration}
-                  onChange={(event) => {
-                    const time = Number(event.currentTarget.value);
-                    if (audioRef.current) audioRef.current.currentTime = time;
-                    setCurrentTime(time);
-                    savePlaybackSnapshot(selected, time);
-                  }}
-                  className="h-1 min-w-0 flex-1 cursor-pointer accent-foreground disabled:cursor-not-allowed"
-                />
+                <div className="group relative flex h-6 min-w-0 flex-1 items-center rounded-sm">
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 flex items-center justify-between gap-px overflow-hidden"
+                  >
+                    {waveformBars.map((height, index) => {
+                      const played =
+                        audioDuration > 0 &&
+                        (index + 0.5) / waveformBars.length <=
+                          currentTime / audioDuration;
+                      return (
+                        <span
+                          key={`${selected.trackId}-${index}`}
+                          className={`h-auto w-px shrink-0 rounded-full transition-colors duration-150 ${
+                            played
+                              ? "bg-white group-hover:bg-red-500"
+                              : "bg-white/40 group-hover:bg-red-500/70"
+                          }`}
+                          style={{ height: `${height}px` }}
+                        />
+                      );
+                    })}
+                  </div>
+                  <input
+                    type="range"
+                    aria-label="Posición de reproducción"
+                    min={0}
+                    max={audioDuration || 1}
+                    value={Math.min(currentTime, audioDuration || 0)}
+                    disabled={!audioDuration}
+                    onChange={(event) => {
+                      const time = Number(event.currentTarget.value);
+                      if (audioRef.current) audioRef.current.currentTime = time;
+                      setCurrentTime(time);
+                      savePlaybackSnapshot(selected, time);
+                    }}
+                    className="waveform-seek absolute inset-0 z-10 size-full cursor-pointer disabled:cursor-not-allowed"
+                  />
+                </div>
               ) : (
                 <div className="h-px flex-1 bg-border"><div className="h-px w-[38%] bg-foreground" /></div>
               )}
@@ -876,7 +932,7 @@ export default function App() {
             <div className="hidden sm:flex"><IconButton label="Full screen"><Maximize2 size={17} /></IconButton></div>
             <button
               onClick={togglePlayback}
-              className="ml-1 grid size-10 place-items-center rounded-full bg-foreground text-background md:hidden"
+              className="ml-1 grid size-10 place-items-center rounded-full bg-foreground text-background transition-colors hover:bg-red-500 hover:text-white md:hidden"
               aria-label={playing ? "Pause" : "Play"}
             >
               {playing ? <Pause size={17} fill="currentColor" /> : <Play size={17} fill="currentColor" />}
