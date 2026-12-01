@@ -14,9 +14,10 @@ use crate::{
     error::AppError,
     features::{
         albums::dto::{AlbumResponse, CreateAlbumDto, ModerateAlbumDto, UpdateAlbumDto},
+        catalog::authz::{CurrentUser, ensure_creator_or_admin, ensure_owner_or_admin},
         catalog::dto::{
-            ImageObject, MediaAssetDto, MediaKind, PublishStatus, SourceKind, parse_images,
-            serialize_images,
+            ImageObject, MediaAssetDto, MediaKind, PublishStatus, SourceKind, UserRole,
+            parse_images, serialize_images,
         },
         tracks::dto::TrackResponse,
     },
@@ -126,6 +127,7 @@ async fn set_tracks_album(
     db: &sea_orm::DatabaseConnection,
     track_ids: &[i32],
     album_id: Option<i32>,
+    current_user: &CurrentUser,
 ) -> Result<(), AppError> {
     if track_ids.is_empty() {
         return Ok(());
@@ -137,6 +139,7 @@ async fn set_tracks_album(
         .await?;
 
     for t in tracks {
+        ensure_owner_or_admin(current_user, t.owner_id)?;
         let mut active: track::ActiveModel = t.into();
         active.album_id = Set(album_id);
         active.update(db).await?;
@@ -148,8 +151,10 @@ async fn set_tracks_album(
 // POST /api/albums
 pub async fn create(
     State(state): State<AppState>,
+    current_user: CurrentUser,
     Json(payload): Json<CreateAlbumDto>,
 ) -> Result<(StatusCode, Json<AlbumResponse>), AppError> {
+    ensure_creator_or_admin(&current_user)?;
     let title = payload.title.trim().to_string();
     let artist = payload.artist.trim().to_string();
 
@@ -159,13 +164,22 @@ pub async fn create(
         ));
     }
 
-    let status = payload.status.unwrap_or(PublishStatus::Published);
+    let status = if current_user.role == UserRole::Admin {
+        payload.status.unwrap_or(PublishStatus::Published)
+    } else {
+        PublishStatus::Draft
+    };
     let images_json = serialize_images(&payload.images);
+    let owner_id = if current_user.role == UserRole::Admin {
+        payload.owner_id.unwrap_or(current_user.id)
+    } else {
+        current_user.id
+    };
 
     let new_album = albums::ActiveModel {
         title: Set(title),
         artist: Set(artist),
-        owner_id: Set(payload.owner_id),
+        owner_id: Set(Some(owner_id)),
         status: Set(status_to_db(&status)),
         moderation_note: Set(None),
         images: Set(images_json),
@@ -175,7 +189,7 @@ pub async fn create(
     let created = new_album.insert(&state.db).await?;
 
     if let Some(track_ids) = payload.track_ids {
-        set_tracks_album(&state.db, &track_ids, Some(created.id)).await?;
+        set_tracks_album(&state.db, &track_ids, Some(created.id), &current_user).await?;
     }
 
     let resp = build_album_response(&state.db, created).await?;
@@ -212,6 +226,7 @@ pub async fn get_by_id(
 pub async fn update(
     State(state): State<AppState>,
     Path(id): Path<i32>,
+    current_user: CurrentUser,
     Json(payload): Json<UpdateAlbumDto>,
 ) -> Result<Json<AlbumResponse>, AppError> {
     let found = Album::find_by_id(id)
@@ -219,6 +234,12 @@ pub async fn update(
         .await?
         .ok_or_else(|| AppError::NotFound(format!("Álbum {} no encontrado", id)))?;
 
+    ensure_owner_or_admin(&current_user, found.owner_id)?;
+    if payload.status.is_some() && current_user.role != UserRole::Admin {
+        return Err(AppError::Forbidden(
+            "Solo un administrador puede cambiar el estado del álbum".to_string(),
+        ));
+    }
     let album_id = found.id;
     let mut active: albums::ActiveModel = found.into();
 
@@ -253,7 +274,7 @@ pub async fn update(
     let updated = active.update(&state.db).await?;
 
     if let Some(add_ids) = payload.add_track_ids {
-        set_tracks_album(&state.db, &add_ids, Some(album_id)).await?;
+        set_tracks_album(&state.db, &add_ids, Some(album_id), &current_user).await?;
     }
 
     if let Some(remove_ids) = payload.remove_track_ids {
@@ -265,6 +286,7 @@ pub async fn update(
             .await?;
 
         for t in tracks {
+            ensure_owner_or_admin(&current_user, t.owner_id)?;
             let mut t_active: track::ActiveModel = t.into();
             t_active.album_id = Set(None);
             t_active.update(&state.db).await?;
@@ -279,8 +301,15 @@ pub async fn update(
 pub async fn moderate(
     State(state): State<AppState>,
     Path(id): Path<i32>,
+    current_user: CurrentUser,
     Json(payload): Json<ModerateAlbumDto>,
 ) -> Result<Json<AlbumResponse>, AppError> {
+    if current_user.role != UserRole::Admin {
+        return Err(AppError::Forbidden(
+            "Solo un administrador puede moderar álbumes".to_string(),
+        ));
+    }
+
     let found = Album::find_by_id(id)
         .one(&state.db)
         .await?
@@ -299,11 +328,13 @@ pub async fn moderate(
 pub async fn delete_album(
     State(state): State<AppState>,
     Path(id): Path<i32>,
+    current_user: CurrentUser,
 ) -> Result<StatusCode, AppError> {
     let found = Album::find_by_id(id)
         .one(&state.db)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("Álbum {} no encontrado", id)))?;
+    ensure_owner_or_admin(&current_user, found.owner_id)?;
 
     // Por seguridad, dejamos los tracks sin álbum (album_id = NULL) antes de borrar
     let linked_tracks = Track::find()
@@ -312,6 +343,7 @@ pub async fn delete_album(
         .await?;
 
     for t in linked_tracks {
+        ensure_owner_or_admin(&current_user, t.owner_id)?;
         let mut t_active: track::ActiveModel = t.into();
         t_active.album_id = Set(None);
         t_active.update(&state.db).await?;

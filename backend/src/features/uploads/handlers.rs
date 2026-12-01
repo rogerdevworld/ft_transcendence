@@ -5,18 +5,19 @@ use axum::{
     http::{HeaderValue, StatusCode, header},
     response::Response,
 };
-use sea_orm::{ActiveModelTrait, Set};
+use sea_orm::{ActiveModelTrait, EntityTrait, Set};
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 use tokio::{fs, io::AsyncWriteExt};
 use uuid::Uuid;
 
 use crate::{
+    entities::albums::Entity as Album,
     error::AppError,
     features::{
         catalog::{
-            authz::{CurrentUser, ensure_creator_or_admin},
-            dto::{ImageObject, MediaAssetDto, MediaKind, VideoChunkDto},
+            authz::{CurrentUser, ensure_creator_or_admin, ensure_owner_or_admin},
+            dto::{ImageObject, MediaAssetDto, MediaKind, VideoChunkDto, serialize_images},
         },
         tracks::model::{self, AssetActiveModel, DEFAULT_CHUNK_SIZE, calculate_total_chunks},
         uploads::dto::{ImageUploadResponse, MediaUploadResponse},
@@ -253,6 +254,8 @@ pub async fn upload_media(
 
     let mut title: Option<String> = None;
     let mut artist: Option<String> = None;
+    let mut album_id: Option<i32> = None;
+    let mut images: Option<Vec<ImageObject>> = None;
     let mut requested_kind: Option<MediaKind> = None;
     let mut duration_secs: Option<i32> = None;
     let mut chunk_size_opt: Option<i32> = None;
@@ -277,6 +280,18 @@ pub async fn upload_media(
                 if !v.is_empty() {
                     artist = Some(v);
                 }
+            }
+            "album_id" => {
+                let value = field.text().await.unwrap_or_default();
+                album_id = Some(value.trim().parse::<i32>().map_err(|_| {
+                    AppError::BadRequest("El campo 'album_id' no es válido".to_string())
+                })?);
+            }
+            "images" => {
+                let value = field.text().await.unwrap_or_default();
+                images = Some(serde_json::from_str(&value).map_err(|_| {
+                    AppError::BadRequest("El campo 'images' no es válido".to_string())
+                })?);
             }
             "media_kind" => {
                 let v = field.text().await.unwrap_or_default();
@@ -317,6 +332,13 @@ pub async fn upload_media(
         title.ok_or_else(|| AppError::BadRequest("El campo 'title' es obligatorio".to_string()))?;
     let artist = artist
         .ok_or_else(|| AppError::BadRequest("El campo 'artist' es obligatorio".to_string()))?;
+    if let Some(album_id) = album_id {
+        let album = Album::find_by_id(album_id)
+            .one(&state.db)
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("Álbum {} no encontrado", album_id)))?;
+        ensure_owner_or_admin(&current_user, album.owner_id)?;
+    }
     let bytes = file_bytes.ok_or_else(|| {
         AppError::BadRequest("El campo multipart 'file' es obligatorio".to_string())
     })?;
@@ -357,6 +379,7 @@ pub async fn upload_media(
     let created_track = model::ActiveModel {
         title: Set(title.clone()),
         artist: Set(artist.clone()),
+        album_id: Set(album_id),
         media_kind: Set(media_kind_str.to_string()),
         source_kind: Set("LOCAL".to_string()),
         owner_id: Set(Some(current_user.id)),
@@ -364,6 +387,7 @@ pub async fn upload_media(
         external_id: Set(None),
         duration_secs: Set(duration_secs.unwrap_or(0)),
         is_ad: Set(false),
+        images: Set(serialize_images(&images)),
         ..Default::default()
     }
     .insert(&state.db)

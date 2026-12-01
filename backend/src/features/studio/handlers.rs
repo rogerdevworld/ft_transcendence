@@ -52,6 +52,8 @@ pub async fn list_releases(
             id: t.id,
             title: t.title,
             artist: t.artist,
+            album_id: t.album_id,
+            owner_id: t.owner_id,
             media_kind: parse_media_kind(&t.media_kind),
             source_kind: parse_source_kind(&t.source_kind),
             status: parse_publish_status(&t.status),

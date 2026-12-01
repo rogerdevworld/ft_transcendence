@@ -273,9 +273,18 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     summary: "Listar álbumes",
     description: "Devuelve álbumes con su conteo de pistas (`tracks_count`), estado y portadas.",
     authRequired: false,
-    sampleResponse: {
-      items: [{ id: 1, title: "Demo Album", artist: "Artista Demo", tracks_count: 2 }],
-    },
+    sampleResponse: [
+      {
+        id: 1,
+        title: "Demo Album",
+        artist: "Artista Demo",
+        owner_id: 7,
+        status: "PUBLISHED",
+        images: [{ url: "/api/uploads/images/cover.webp", width: 512, height: 512 }],
+        tracks_count: 2,
+        tracks: [],
+      },
+    ],
   },
   {
     id: "albums-create",
@@ -283,9 +292,15 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     method: "POST",
     path: "/api/albums",
     summary: "Crear álbum y vincular pistas",
-    description: "Crea un álbum y asocia los `track_ids` indicados.",
+    description:
+      "Crea un álbum propiedad del usuario autenticado, guarda sus imágenes y asocia las pistas indicadas. Requiere rol ARTIST, CREATOR o ADMIN; los álbumes de creadores empiezan como DRAFT.",
     authRequired: true,
-    sampleBody: { title: "Demo Album", artist: "Artista Demo", track_ids: [1, 2] },
+    sampleBody: {
+      title: "Demo Album",
+      artist: "Artista Demo",
+      images: [{ url: "/api/uploads/images/cover.webp", width: 512, height: 512 }],
+      track_ids: [1, 2],
+    },
     sampleResponse: { id: 1, title: "Demo Album", tracks_count: 2 },
   },
   {
@@ -310,9 +325,14 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     path: "/api/albums/{id}",
     summary: "Editar álbum y vincular/desvincular pistas",
     description:
-      "Actualiza metadatos del álbum, añade `add_track_ids` y desvincula `remove_track_ids` (`album_id = null`) sin borrar los tracks.",
+      "El propietario o ADMIN puede editar metadatos e imágenes, añadir `add_track_ids` y desvincular `remove_track_ids` (`album_id = null`) sin borrar pistas. Cambiar `status` requiere ADMIN.",
     authRequired: true,
-    sampleBody: { title: "Demo Album Editado", remove_track_ids: [2] },
+    sampleBody: {
+      title: "Demo Album Editado",
+      images: [{ url: "/api/uploads/images/cover-new.webp", width: 512, height: 512 }],
+      add_track_ids: [3],
+      remove_track_ids: [2],
+    },
     sampleResponse: {
       id: 1,
       title: "Demo Album Editado",
@@ -327,7 +347,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     path: "/api/albums/{id}",
     summary: "Eliminar álbum",
     description:
-      "Desvincula las pistas asociadas (`album_id = null`) y elimina el registro del álbum.",
+      "El propietario o ADMIN puede eliminar el álbum. Las pistas quedan desvinculadas (`album_id = null`), no se borran.",
     authRequired: true,
     sampleResponse: { id: 1, deleted: true },
   },
@@ -337,9 +357,9 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     method: "POST",
     path: "/api/albums/{id}/moderate",
     summary: "Moderar álbum",
-    description: "Cambia el estado de moderación del álbum.",
+    description: "Solo ADMIN puede cambiar el estado de moderación del álbum.",
     authRequired: true,
-    sampleBody: { action: "approve", reason: "OK" },
+    sampleBody: { status: "PUBLISHED", moderation_note: "Aprobado" },
     sampleResponse: { album_id: 1, status: "PUBLISHED" },
   },
 
@@ -503,21 +523,31 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     path: "/api/me/studio/releases",
     summary: "Lanzamientos del creador en Studio",
     description:
-      "Lista los lanzamientos propios del usuario autenticado con rol ARTIST o CREATOR. ADMIN puede consultar todos.",
+      "Lista los lanzamientos propios del usuario autenticado con rol ARTIST o CREATOR. Incluye album_id, owner_id e imágenes. ADMIN puede consultar todos.",
     authRequired: true,
-    sampleResponse: [{ id: 21, title: "Night Bus EP", artist: "Kairo Wave", status: "PUBLISHED" }],
+    sampleResponse: [
+      {
+        id: 21,
+        title: "Night Bus EP",
+        artist: "Kairo Wave",
+        album_id: 4,
+        owner_id: 7,
+        images: [{ url: "/api/uploads/images/night-bus.webp" }],
+        status: "PUBLISHED",
+      },
+    ],
   },
   {
     id: "uploads-image",
     module: "uploads",
     method: "POST",
     path: "/api/uploads/images",
-    summary: "Subir una imagen de perfil",
+    summary: "Subir imagen para perfil, pista o álbum",
     description:
-      "Recibe un archivo multipart `file` (JPEG, PNG o WebP, máximo 10 MB) y devuelve su URL e integridad SHA-256. Requiere sesión.",
+      "Recibe un archivo multipart `file` (JPEG, PNG o WebP, máximo 10 MB) y devuelve una URL reutilizable para avatares o portadas de pista/álbum. Requiere sesión.",
     authRequired: true,
     sampleResponse: {
-      image: { url: "/media/images/avatar.webp", width: 512, height: 512 },
+      image: { url: "/api/uploads/images/avatar.webp", width: 512, height: 512 },
       size_bytes: 4096,
       sha256: "e3b0c44298fc1c149afbf4c8996fb924...",
     },
@@ -529,13 +559,23 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     path: "/api/uploads/media",
     summary: "Subir audio o vídeo de creador",
     description:
-      "Recibe multipart con `file`, `title`, `artist` y `media_kind` opcional (AUDIO, VIDEO, PODCAST o AUDIOBOOK), máximo 500 MB. Requiere rol ARTIST, CREATOR o ADMIN; la pista queda asociada al propietario autenticado.",
+      "Recibe multipart con `file`, `title`, `artist`, `media_kind` opcional (AUDIO, VIDEO, PODCAST o AUDIOBOOK), `album_id` opcional e `images` como JSON de portadas. Máximo 500 MB para el medio y 10 MB por imagen. Requiere rol ARTIST, CREATOR o ADMIN; álbum y pista deben pertenecer al usuario autenticado (ADMIN puede gestionar todos).",
     authRequired: true,
+    sampleBody: {
+      file: "<archivo multipart>",
+      title: "Night Bus",
+      artist: "Kairo Wave",
+      media_kind: "AUDIO",
+      album_id: 4,
+      images: '[{"url":"/api/uploads/images/night-bus.webp"}]',
+    },
     sampleResponse: {
       track_id: 21,
       title: "Night Bus",
       artist: "Kairo Wave",
       media_kind: "AUDIO",
+      album_id: 4,
+      images: '[{"url":"/api/uploads/images/night-bus.webp"}]',
       sha256: "e3b0c44298fc1c149afbf4c8996fb924...",
       asset: { file_size: 4096, chunk_size: 1048576, total_chunks: 1, mime_type: "audio/mpeg" },
     },

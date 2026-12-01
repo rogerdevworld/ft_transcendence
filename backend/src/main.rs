@@ -79,6 +79,7 @@ async fn main() {
         .merge(crate::features::music_rooms::routes::routes())
         .merge(crate::features::media_delivery::routes::routes())
         .merge(crate::features::tracks::routes::routes())
+        .merge(crate::features::albums::routes::routes())
         .merge(crate::features::uploads::routes::routes())
         .merge(crate::features::studio::routes::routes())
         .merge(crate::features::admin::routes::routes())

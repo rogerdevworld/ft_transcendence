@@ -12,12 +12,41 @@ export interface StudioRelease {
   id: number;
   title: string;
   artist: string;
+  album_id: number | null;
+  owner_id: number | null;
   media_kind: "AUDIO" | "VIDEO" | "PODCAST" | "AUDIOBOOK";
   source_kind: "LOCAL" | "EXTERNAL" | "P2P";
   status: "DRAFT" | "PROCESSING" | "PUBLISHED" | "HIDDEN" | "REJECTED" | "ARCHIVED";
   duration_secs: number;
   is_ad: boolean;
   images: { url: string; width?: number | null; height?: number | null }[];
+}
+
+export interface StudioAlbum {
+  id: number;
+  title: string;
+  artist: string;
+  owner_id: number | null;
+  status: StudioRelease["status"];
+  moderation_note: string | null;
+  images: NonNullable<AuthUser["images"]>;
+  tracks_count: number;
+  tracks: StudioRelease[];
+}
+
+export interface CreateAlbumPayload {
+  title: string;
+  artist: string;
+  images?: NonNullable<AuthUser["images"]>;
+  track_ids?: number[];
+}
+
+export interface UpdateAlbumPayload {
+  title?: string;
+  artist?: string;
+  images?: NonNullable<AuthUser["images"]>;
+  add_track_ids?: number[];
+  remove_track_ids?: number[];
 }
 
 export interface MediaUploadResult {
@@ -211,12 +240,20 @@ export async function uploadCreatorMedia(payload: {
   title: string;
   artist: string;
   mediaKind: StudioRelease["media_kind"];
+  albumId?: number;
+  images?: NonNullable<AuthUser["images"]>;
 }): Promise<MediaUploadResult> {
   const formData = new FormData();
   formData.append("file", payload.file);
   formData.append("title", payload.title);
   formData.append("artist", payload.artist);
   formData.append("media_kind", payload.mediaKind);
+  if (payload.albumId !== undefined) {
+    formData.append("album_id", String(payload.albumId));
+  }
+  if (payload.images?.length) {
+    formData.append("images", JSON.stringify(payload.images));
+  }
   const response = await authenticatedFetch("/api/uploads/media", {
     method: "POST",
     body: formData,
@@ -227,6 +264,34 @@ export async function uploadCreatorMedia(payload: {
 export async function fetchStudioReleases(): Promise<StudioRelease[]> {
   const response = await authenticatedFetch("/api/me/studio/releases");
   return (await response.json()) as StudioRelease[];
+}
+
+export async function fetchAlbums(): Promise<StudioAlbum[]> {
+  const response = await authenticatedFetch("/api/albums");
+  return (await response.json()) as StudioAlbum[];
+}
+
+export async function createAlbum(payload: CreateAlbumPayload): Promise<StudioAlbum> {
+  const response = await authenticatedFetch("/api/albums", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+  return (await response.json()) as StudioAlbum;
+}
+
+export async function updateAlbum(
+  albumId: number,
+  payload: UpdateAlbumPayload,
+): Promise<StudioAlbum> {
+  const response = await authenticatedFetch(`/api/albums/${albumId}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+  return (await response.json()) as StudioAlbum;
+}
+
+export async function deleteAlbum(albumId: number): Promise<void> {
+  await authenticatedFetch(`/api/albums/${albumId}`, { method: "DELETE" });
 }
 
 export function clearSession(): void {

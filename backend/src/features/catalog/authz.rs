@@ -110,7 +110,10 @@ pub fn ensure_owner_or_admin(user: &CurrentUser, owner_id: Option<i32>) -> Resul
 
 #[cfg(test)]
 mod tests {
-    use super::{CurrentUser, ensure_creator_or_admin, user_role_from_db, user_role_to_db};
+    use super::{
+        CurrentUser, ensure_creator_or_admin, ensure_owner_or_admin, user_role_from_db,
+        user_role_to_db,
+    };
     use crate::features::catalog::dto::UserRole;
 
     #[test]
@@ -138,5 +141,22 @@ mod tests {
             assert_eq!(user_role_from_db(user_role_to_db(&role)), role);
         }
         assert_eq!(user_role_from_db("user"), UserRole::Listener);
+    }
+
+    #[test]
+    fn resource_writes_require_the_owner_or_an_admin() {
+        let creator = CurrentUser {
+            id: 7,
+            role: UserRole::Artist,
+        };
+        assert!(ensure_owner_or_admin(&creator, Some(7)).is_ok());
+        assert!(ensure_owner_or_admin(&creator, Some(8)).is_err());
+        assert!(ensure_owner_or_admin(&creator, None).is_err());
+
+        let admin = CurrentUser {
+            id: 1,
+            role: UserRole::Admin,
+        };
+        assert!(ensure_owner_or_admin(&admin, None).is_ok());
     }
 }

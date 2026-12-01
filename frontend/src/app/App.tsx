@@ -35,6 +35,7 @@ import {
 import { ImageWithFallback } from "@/app/components/figma/ImageWithFallback";
 import { AccountMenu } from "@/app/components/account-menu";
 import { UserProfile } from "@/app/components/user-profile";
+import { startThemeTransition } from "@/lib/theme-transition";
 
 type MediaItem = {
   title: string;
@@ -229,7 +230,7 @@ function IconButton({
 }: {
   label: string;
   children: React.ReactNode;
-  onClick?: () => void;
+  onClick?: (event: React.MouseEvent<HTMLButtonElement>) => void;
   active?: boolean;
 }) {
   return (
@@ -354,7 +355,12 @@ export default function App() {
           </label>
 
           <div className="flex w-auto shrink-0 items-center justify-end gap-1 lg:w-[276px]">
-            <IconButton label={dark ? "Use light mode" : "Use dark mode"} onClick={() => setDark(!dark)}>
+            <IconButton
+              label={dark ? "Use light mode" : "Use dark mode"}
+              onClick={(event) =>
+                startThemeTransition(() => setDark((current) => !current), event)
+              }
+            >
               {dark ? <Sun size={18} /> : <Moon size={18} />}
             </IconButton>
             <div className="hidden sm:block">
