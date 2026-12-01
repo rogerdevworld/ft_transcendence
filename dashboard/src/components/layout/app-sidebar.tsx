@@ -30,9 +30,27 @@ import { useFilteredNavGroups } from '@/hooks/use-nav';
 import type { NavItem } from '@/types';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { Icons } from '@/components/icons';
 import { apiFetch } from '@/lib/api-client';
 import { useEffect, useState } from 'react';
+import {
+  Bell,
+  ChevronDown,
+  ChevronRight,
+  CircleUserRound,
+  ClipboardList,
+  Code2,
+  Command,
+  FileText,
+  Kanban,
+  LayoutDashboard,
+  LogIn,
+  MessageSquare,
+  Package,
+  Palette,
+  Sparkles,
+  UsersRound,
+  type LucideIcon
+} from 'lucide-react';
 
 type UserImage = {
   url: string;
@@ -44,6 +62,23 @@ type CurrentUserData = {
   display_name?: string;
   subscription_plan?: string;
   images?: UserImage[];
+};
+
+const navigationIcons: Record<string, LucideIcon> = {
+  dashboard: LayoutDashboard,
+  product: Package,
+  teams: UsersRound,
+  kanban: Kanban,
+  chat: MessageSquare,
+  sparkles: Sparkles,
+  forms: ClipboardList,
+  code: Code2,
+  palette: Palette,
+  post: FileText,
+  account: CircleUserRound,
+  notification: Bell,
+  login: LogIn,
+  logo: Command
 };
 
 export default function AppSidebar() {
@@ -67,7 +102,7 @@ useEffect(() => {
   const token = localStorage.getItem('access_token');
   if (!token) return;
 
-  apiFetch('/api/auth/me')
+  apiFetch('/api/users/me')
     .then((res) => (res.ok ? res.json() : null))
     .then((data) => {
       if (data) {
@@ -91,19 +126,20 @@ const avatarUrl = user?.images?.[0]?.url;
               size='lg'
               render={<Link href='/overview' aria-label={headerTitle} />}
               tooltip={headerTitle}
+              className='group-data-[collapsible=icon]:size-10! group-data-[collapsible=icon]:mx-auto! group-data-[collapsible=icon]:justify-center! group-data-[collapsible=icon]:rounded-full! group-data-[collapsible=icon]:p-0!'
             >
               {avatarUrl ? (
                 <img
                   src={avatarUrl}
                   alt={headerTitle}
-                  className='h-7 w-7 shrink-0 rounded-lg object-cover'
+                  className='size-8 shrink-0 rounded-full object-cover'
                 />
               ) : (
-                <span className='bg-primary text-primary-foreground flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-semibold'>
+                <span className='bg-primary text-primary-foreground flex size-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold'>
                   {fallbackLetter}
                 </span>
               )}
-              <div className='grid flex-1 text-left text-sm leading-tight'>
+              <div className='grid flex-1 text-left text-sm leading-tight group-data-[collapsible=icon]:hidden'>
                 <span className='truncate font-semibold'>{headerTitle}</span>
                 {user?.email && (
                   <span className='text-muted-foreground truncate text-xs'>
@@ -135,14 +171,16 @@ const avatarUrl = user?.images?.[0]?.url;
                 render={
                   <SidebarMenuButton
                     size='lg'
-                    className='data-popup-open:bg-sidebar-accent data-popup-open:text-sidebar-accent-foreground'
+                    tooltip='Account'
+                    className='data-popup-open:bg-sidebar-accent data-popup-open:text-sidebar-accent-foreground group-data-[collapsible=icon]:size-10! group-data-[collapsible=icon]:mx-auto! group-data-[collapsible=icon]:justify-center! group-data-[collapsible=icon]:rounded-full! group-data-[collapsible=icon]:p-0!'
                   />
                 }
               >
-                <span className='truncate'>
+                <CircleUserRound className='!size-5 shrink-0' strokeWidth={1.75} />
+                <span className='truncate group-data-[collapsible=icon]:hidden'>
                   {user?.display_name || user?.email || 'Account'}
                 </span>
-                <Icons.chevronsDown className='ml-auto size-4' />
+                <ChevronDown className='ml-auto size-4 group-data-[collapsible=icon]:hidden' />
               </DropdownMenuTrigger>
               <DropdownMenuContent
                 className='w-(--anchor-width) min-w-56 rounded-lg'
@@ -160,7 +198,7 @@ const avatarUrl = user?.images?.[0]?.url;
                 <DropdownMenuSeparator />
                 <DropdownMenuGroup>
                   <DropdownMenuItem onClick={() => router.push('/notifications')}>
-                    <Icons.notification className='mr-2 h-4 w-4' />
+                    <Bell className='mr-2 size-4' strokeWidth={1.75} />
                     Notifications
                   </DropdownMenuItem>
                 </DropdownMenuGroup>
@@ -180,7 +218,7 @@ function isActivePath(pathname: string, url: string) {
 
 function NavMainItem({ item, pathname }: { item: NavItem; pathname: string }) {
   const { state, isMobile } = useSidebar();
-  const Icon = item.icon ? Icons[item.icon] : Icons.logo;
+  const Icon = item.icon ? navigationIcons[item.icon] ?? Command : Command;
   const children = item.items ?? [];
 
   if (children.length === 0) {
@@ -190,9 +228,10 @@ function NavMainItem({ item, pathname }: { item: NavItem; pathname: string }) {
           render={<Link href={item.url} aria-label={item.title} />}
           tooltip={item.title}
           isActive={pathname === item.url}
+          className='group-data-[collapsible=icon]:size-10! group-data-[collapsible=icon]:mx-auto! group-data-[collapsible=icon]:justify-center! group-data-[collapsible=icon]:rounded-full! group-data-[collapsible=icon]:p-0!'
         >
-          <Icon />
-          <span>{item.title}</span>
+          <Icon className='!size-5 shrink-0' strokeWidth={1.75} />
+          <span className='group-data-[collapsible=icon]:hidden'>{item.title}</span>
         </SidebarMenuButton>
       </SidebarMenuItem>
     );
@@ -210,12 +249,12 @@ function NavMainItem({ item, pathname }: { item: NavItem; pathname: string }) {
               <SidebarMenuButton
                 tooltip={item.title}
                 isActive={hasActiveChild}
-                className='data-popup-open:bg-sidebar-accent data-popup-open:text-sidebar-accent-foreground'
+                className='data-popup-open:bg-sidebar-accent data-popup-open:text-sidebar-accent-foreground group-data-[collapsible=icon]:size-10! group-data-[collapsible=icon]:mx-auto! group-data-[collapsible=icon]:justify-center! group-data-[collapsible=icon]:rounded-full! group-data-[collapsible=icon]:p-0!'
               />
             }
           >
-            <Icon />
-            <span>{item.title}</span>
+            <Icon className='!size-5 shrink-0' strokeWidth={1.75} />
+            <span className='group-data-[collapsible=icon]:hidden'>{item.title}</span>
           </DropdownMenuTrigger>
           <DropdownMenuContent
             side='right'
@@ -229,7 +268,7 @@ function NavMainItem({ item, pathname }: { item: NavItem; pathname: string }) {
             <DropdownMenuSeparator />
             <DropdownMenuGroup>
               {children.map((child) => {
-                const ChildIcon = child.icon ? Icons[child.icon] : null;
+                const ChildIcon = child.icon ? navigationIcons[child.icon] : null;
                 const active = isActivePath(pathname, child.url);
                 return (
                   <DropdownMenuItem
@@ -243,7 +282,7 @@ function NavMainItem({ item, pathname }: { item: NavItem; pathname: string }) {
                     }
                     className={active ? 'bg-accent text-accent-foreground font-medium' : undefined}
                   >
-                    {ChildIcon && <ChildIcon />}
+                    {ChildIcon && <ChildIcon className='mr-2 size-4' strokeWidth={1.75} />}
                     {child.title}
                   </DropdownMenuItem>
                 );
@@ -262,13 +301,13 @@ function NavMainItem({ item, pathname }: { item: NavItem; pathname: string }) {
           <SidebarMenuButton
             tooltip={item.title}
             isActive={pathname === item.url}
-            className='group/collapsible'
+            className='group/collapsible group-data-[collapsible=icon]:size-10! group-data-[collapsible=icon]:mx-auto! group-data-[collapsible=icon]:justify-center! group-data-[collapsible=icon]:rounded-full! group-data-[collapsible=icon]:p-0!'
           />
         }
       >
-        {item.icon && <Icon />}
-        <span>{item.title}</span>
-        <Icons.chevronRight className='ml-auto transition-transform duration-200 group-data-panel-open/collapsible:rotate-90' />
+        {item.icon && <Icon className='!size-5 shrink-0' strokeWidth={1.75} />}
+        <span className='group-data-[collapsible=icon]:hidden'>{item.title}</span>
+        <ChevronRight className='ml-auto transition-transform duration-200 group-data-panel-open/collapsible:rotate-90 group-data-[collapsible=icon]:hidden' />
       </CollapsibleTrigger>
       <CollapsibleContent>
         <SidebarMenuSub>

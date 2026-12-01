@@ -1,4 +1,9 @@
-use axum::{extract::State, http::StatusCode, Json};
+use axum::{
+    extract::{Query, State},
+    http::{ StatusCode, HeaderMap },
+    response::Redirect,
+    Json,
+};
 use rand::Rng;
 use redis::AsyncCommands;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
@@ -13,7 +18,8 @@ use crate::{
             dto::UserRole,
         },
         auth::{
-            dto::{AuthTokenResponse, LoginChallengeResponse, LoginDto, Verify2FaDto},
+            dto::{AuthTokenResponse, LoginChallengeResponse, LoginDto, Verify2FaDto, OAuthCallbackQuery},
+            oauth::{ find_or_link_oauth_user, OAuthProvider}
         },
         users::{
             dto::UserResponse,
@@ -182,4 +188,322 @@ pub async fn verify_2fa(
             uri: format!("app:user:{}", user.id),
         },
     }))
+}
+
+const OAUTH_STATE_TTL_SECS: u64 = 300;
+
+#[derive(Debug, Deserialize)]
+struct GoogleTokenResponse {
+    access_token: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct GoogleUserInfo {
+    sub: String,
+    email: Option<String>,
+    name: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct FtTokenResponse {
+    access_token: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct FtUserInfo {
+    id: i32,
+    email: Option<String>,
+    login: Option<String>,
+}
+
+fn percent_encode(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() * 3);
+    for b in input.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char);
+            }
+            _ => {
+                out.push('%');
+                out.push_str(&format!("{:02X}", b));
+            }
+        }
+    }
+    out
+}
+
+fn oauth_state_key(provider: &str, state_token: &str) -> String {
+    format!("auth:oauth:state:{}:{}", provider, state_token)
+}
+
+fn role_from_db_str(raw: &str) -> UserRole {
+    match raw.trim().to_lowercase().as_str() {
+        "admin" => UserRole::Admin,
+        "creator" | "artist" => UserRole::Creator,
+        _ => UserRole::Listener,
+    }
+}
+
+async fn create_oauth_session_response(
+    state: &AppState,
+    user: model::Model,
+) -> Result<Json<AuthTokenResponse>, AppError> {
+    let role = role_from_db_str(&user.role);
+
+    let token = Uuid::new_v4().to_string();
+    let session = SessionData {
+        user_id: user.id,
+        role: role.clone(),
+    };
+
+    let session_json = serde_json::to_string(&session)
+        .map_err(|e| AppError::Internal(format!("Error serializando sesión: {}", e)))?;
+
+    let mut conn = state.redis.clone();
+    let _: () = conn
+        .set_ex(session_redis_key(&token), session_json, SESSION_TTL_SECS)
+        .await
+        .map_err(|e| AppError::Internal(format!("Error guardando sesión en Redis: {}", e)))?;
+
+    Ok(Json(AuthTokenResponse {
+        access_token: token,
+        token_type: "Bearer".to_string(),
+        expires_in: SESSION_TTL_SECS,
+        user: UserResponse {
+            id: user.id,
+            email: user.email,
+            display_name: user.display_name,
+            role,
+            subscription_plan: user.subscription_plan,
+            country: user.country,
+            images: Vec::new(),
+            followers_total: 0,
+            uri: format!("app:user:{}", user.id),
+        },
+    }))
+}
+
+// GET /api/auth/google -> Redirige a Google OAuth
+pub async fn google_login(State(state): State<AppState>) -> Result<Redirect, AppError> {
+    let oauth_state = Uuid::new_v4().to_string();
+    let mut conn = state.redis.clone();
+    let _: () = conn
+        .set_ex(oauth_state_key("google", &oauth_state), "1", OAUTH_STATE_TTL_SECS)
+        .await
+        .map_err(|e| AppError::Internal(format!("Error guardando state OAuth: {}", e)))?;
+
+    let url = format!(
+        "https://accounts.google.com/o/oauth2/v2/auth?client_id={}&redirect_uri={}&response_type=code&scope=openid%20email%20profile&state={}",
+        percent_encode(&state.config.google_client_id),
+        percent_encode(&state.config.google_redirect_uri),
+        percent_encode(&oauth_state),
+    );
+
+    Ok(Redirect::temporary(&url))
+}
+
+// GET /api/auth/google/callback -> Intercambia code, vincula/crea usuario y abre sesión Redis
+pub async fn google_callback(
+    State(state): State<AppState>,
+    Query(query): Query<crate::features::auth::dto::OAuthCallbackQuery>,
+) -> Result<Json<AuthTokenResponse>, AppError> {
+    if query.error.is_some() {
+        return Err(AppError::Unauthorized);
+    }
+
+    let code = query
+        .code
+        .filter(|c| !c.trim().is_empty())
+        .ok_or(AppError::Unauthorized)?;
+    let state_token = query
+        .state
+        .filter(|s| !s.trim().is_empty())
+        .ok_or(AppError::Unauthorized)?;
+
+    let mut conn = state.redis.clone();
+    let key = oauth_state_key("google", &state_token);
+    let exists: Option<String> = conn
+        .get(&key)
+        .await
+        .map_err(|e| AppError::Internal(format!("Error leyendo state OAuth: {}", e)))?;
+    if exists.is_none() {
+        return Err(AppError::Unauthorized);
+    }
+    let _: () = conn.del(&key).await.unwrap_or(());
+
+    let http = reqwest::Client::new();
+    let form_body = format!(
+        "code={}&client_id={}&client_secret={}&redirect_uri={}&grant_type=authorization_code",
+        percent_encode(&code),
+        percent_encode(&state.config.google_client_id),
+        percent_encode(&state.config.google_client_secret),
+        percent_encode(&state.config.google_redirect_uri),
+    );
+
+    let token_resp = http
+        .post("https://oauth2.googleapis.com/token")
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .body(form_body)
+        .send()
+        .await
+        .map_err(|e| AppError::Internal(format!("Error intercambiando token de Google: {}", e)))?;
+
+    if !token_resp.status().is_success() {
+        return Err(AppError::Unauthorized);
+    }
+
+    let token_data: GoogleTokenResponse = token_resp
+        .json()
+        .await
+        .map_err(|e| AppError::Internal(format!("JSON inválido de token de Google: {}", e)))?;
+
+    let profile: GoogleUserInfo = http
+        .get("https://openidconnect.googleapis.com/v1/userinfo")
+        .bearer_auth(&token_data.access_token)
+        .send()
+        .await
+        .map_err(|e| AppError::Internal(format!("Error obteniendo perfil de Google: {}", e)))?
+        .json()
+        .await
+        .map_err(|e| AppError::Internal(format!("JSON inválido de perfil de Google: {}", e)))?;
+
+    let user = crate::features::auth::oauth::find_or_link_oauth_user(
+        &state.db,
+        crate::features::auth::oauth::OAuthProvider::Google {
+            sub: profile.sub,
+            email: profile.email,
+            display_name: profile.name,
+        },
+    )
+    .await?;
+
+    create_oauth_session_response(&state, user).await
+}
+
+// GET /api/auth/42 -> Redirige a Intra 42 OAuth
+pub async fn ft_login(State(state): State<AppState>) -> Result<Redirect, AppError> {
+    let oauth_state = Uuid::new_v4().to_string();
+    let mut conn = state.redis.clone();
+    let _: () = conn
+        .set_ex(oauth_state_key("42", &oauth_state), "1", OAUTH_STATE_TTL_SECS)
+        .await
+        .map_err(|e| AppError::Internal(format!("Error guardando state OAuth 42: {}", e)))?;
+
+    let url = format!(
+        "https://api.intra.42.fr/oauth/authorize?client_id={}&redirect_uri={}&response_type=code&state={}",
+        percent_encode(&state.config.ft_client_id),
+        percent_encode(&state.config.ft_redirect_uri),
+        percent_encode(&oauth_state),
+    );
+
+    Ok(Redirect::temporary(&url))
+}
+
+// GET /api/auth/42/callback -> Intercambia code, vincula/crea usuario y abre sesión Redis
+pub async fn ft_callback(
+    State(state): State<AppState>,
+    Query(query): Query<crate::features::auth::dto::OAuthCallbackQuery>,
+) -> Result<Json<AuthTokenResponse>, AppError> {
+    if query.error.is_some() {
+        return Err(AppError::Unauthorized);
+    }
+
+    let code = query
+        .code
+        .filter(|c| !c.trim().is_empty())
+        .ok_or(AppError::Unauthorized)?;
+    let state_token = query
+        .state
+        .filter(|s| !s.trim().is_empty())
+        .ok_or(AppError::Unauthorized)?;
+
+    let mut conn = state.redis.clone();
+    let key = oauth_state_key("42", &state_token);
+    let exists: Option<String> = conn
+        .get(&key)
+        .await
+        .map_err(|e| AppError::Internal(format!("Error leyendo state OAuth 42: {}", e)))?;
+    if exists.is_none() {
+        return Err(AppError::Unauthorized);
+    }
+    let _: () = conn.del(&key).await.unwrap_or(());
+
+    let http = reqwest::Client::new();
+    let form_body = format!(
+        "grant_type=authorization_code&client_id={}&client_secret={}&code={}&redirect_uri={}",
+        percent_encode(&state.config.ft_client_id),
+        percent_encode(&state.config.ft_client_secret),
+        percent_encode(&code),
+        percent_encode(&state.config.ft_redirect_uri),
+    );
+
+    let token_resp = http
+        .post("https://api.intra.42.fr/oauth/token")
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .body(form_body)
+        .send()
+        .await
+        .map_err(|e| AppError::Internal(format!("Error intercambiando token de 42: {}", e)))?;
+
+    if !token_resp.status().is_success() {
+        return Err(AppError::Unauthorized);
+    }
+
+    let token_data: FtTokenResponse = token_resp
+        .json()
+        .await
+        .map_err(|e| AppError::Internal(format!("JSON inválido de token de 42: {}", e)))?;
+
+    let profile: FtUserInfo = http
+        .get("https://api.intra.42.fr/v2/me")
+        .bearer_auth(&token_data.access_token)
+        .send()
+        .await
+        .map_err(|e| AppError::Internal(format!("Error obteniendo perfil de 42: {}", e)))?
+        .json()
+        .await
+        .map_err(|e| AppError::Internal(format!("JSON inválido de perfil de 42: {}", e)))?;
+
+    let user = crate::features::auth::oauth::find_or_link_oauth_user(
+        &state.db,
+        crate::features::auth::oauth::OAuthProvider::Intra42 {
+            id: profile.id,
+            email: profile.email,
+            login: profile.login,
+        },
+    )
+    .await?;
+
+    create_oauth_session_response(&state, user).await
+}
+
+#[derive(Debug, Serialize)]
+pub struct LogoutResponse {
+    pub logged_out: bool,
+}
+
+fn extract_bearer_token(headers: &HeaderMap) -> Option<&str> {
+    let raw = headers.get(axum::http::header::AUTHORIZATION)?.to_str().ok()?;
+    let token = raw.strip_prefix("Bearer ")?.trim();
+    if token.is_empty() {
+        None
+    } else {
+        Some(token)
+    }
+}
+
+// POST /api/auth/logout -> Invalida la sesión actual en Redis
+pub async fn logout(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<LogoutResponse>, AppError> {
+    let token = extract_bearer_token(&headers).ok_or(AppError::Unauthorized)?;
+
+    let mut conn = state.redis.clone();
+    let _: () = conn
+        .del(session_redis_key(token))
+        .await
+        .map_err(|e| AppError::Internal(format!("Error eliminando sesión en Redis: {}", e)))?;
+
+    Ok(Json(LogoutResponse { logged_out: true }))
 }

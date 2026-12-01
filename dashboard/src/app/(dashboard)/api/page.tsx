@@ -25,7 +25,13 @@ const methodStyles: Record<HttpMethod, string> = {
   DELETE: 'border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400'
 };
 
-function JsonBlock({ title, value }: { title: string; value: Record<string, unknown> }) {
+function JsonBlock({
+  title,
+  value,
+}: {
+  title: string;
+  value: Record<string, unknown> | unknown[];
+}) {
   return (
     <div className='min-w-0'>
       <h3 className='text-muted-foreground mb-2 text-xs font-medium uppercase tracking-wide'>

@@ -5,11 +5,7 @@ use axum::{
 use redis::AsyncCommands;
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    error::AppError,
-    features::catalog::dto::UserRole,
-    state::AppState,
-};
+use crate::{error::AppError, features::catalog::dto::UserRole, state::AppState};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionData {
@@ -67,7 +63,7 @@ pub fn ensure_creator_or_admin(user: &CurrentUser) -> Result<(), AppError> {
     match user.role {
         UserRole::Artist | UserRole::Creator | UserRole::Admin => Ok(()),
         UserRole::Listener => Err(AppError::Forbidden(
-            "Se requiere rol ARTIST o ADMIN para esta acción".to_string(),
+            "Se requiere rol ARTIST, CREATOR o ADMIN para esta acción".to_string(),
         )),
     }
 }
@@ -82,5 +78,25 @@ pub fn ensure_owner_or_admin(user: &CurrentUser, owner_id: Option<i32>) -> Resul
         _ => Err(AppError::Forbidden(
             "No tienes permisos sobre este recurso".to_string(),
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CurrentUser, ensure_creator_or_admin};
+    use crate::features::catalog::dto::UserRole;
+
+    #[test]
+    fn creator_upload_access_requires_a_creator_role() {
+        assert!(
+            ensure_creator_or_admin(&CurrentUser {
+                id: 1,
+                role: UserRole::Listener,
+            })
+            .is_err()
+        );
+        for role in [UserRole::Artist, UserRole::Creator, UserRole::Admin] {
+            assert!(ensure_creator_or_admin(&CurrentUser { id: 1, role }).is_ok());
+        }
     }
 }

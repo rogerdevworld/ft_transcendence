@@ -5,6 +5,8 @@ mod m20261125_000002_create_tracks;
 mod m20261125_000003_create_track_assets;
 mod m20261130_000001_add_user_profile_columns;
 mod m20261130_000002_ai_rag_documents;
+mod m20261201_000001_upsert_spotify_track;
+mod m20261201_000007_add_oauth_ids_to_users;
 
 pub struct Migrator;
 
@@ -17,6 +19,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20261125_000003_create_track_assets::Migration),
             Box::new(m20261130_000001_add_user_profile_columns::Migration),
             Box::new(m20261130_000002_ai_rag_documents::Migration),
+            Box::new(m20261201_000001_upsert_spotify_track::Migration),
+            Box::new(m20261201_000007_add_oauth_ids_to_users::Migration),
         ]
     }
 }

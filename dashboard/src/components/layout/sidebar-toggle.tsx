@@ -1,7 +1,7 @@
 'use client';
-import { Icons } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { useSidebar } from '@/components/ui/sidebar';
+import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 
 // The icon shows what the click will do: close an open sidebar, open a closed one
 export function SidebarToggle() {
@@ -17,7 +17,7 @@ export function SidebarToggle() {
       aria-expanded={sidebarOpen}
       onClick={toggleSidebar}
     >
-      {sidebarOpen ? <Icons.panelLeftClose /> : <Icons.panelLeftOpen />}
+      {sidebarOpen ? <PanelLeftClose /> : <PanelLeftOpen />}
     </Button>
   );
 }

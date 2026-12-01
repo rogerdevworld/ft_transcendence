@@ -36,3 +36,10 @@ pub struct RegisterDto {
     pub password: String,
     pub display_name: String,
 }
+
+#[derive(Debug, Deserialize)]
+pub struct OAuthCallbackQuery {
+    pub code: Option<String>,
+    pub state: Option<String>,
+    pub error: Option<String>,
+}

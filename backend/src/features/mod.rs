@@ -12,3 +12,5 @@ pub mod albums;
 pub mod dm;
 pub mod tickets;
 pub mod ia;
+pub mod spotify;
+pub mod playlist;

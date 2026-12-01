@@ -1,14 +1,15 @@
 use axum::{
+    Json,
     extract::{Path, State},
     http::StatusCode,
-    Json,
 };
 use sea_orm::{ActiveModelTrait, EntityTrait, Set};
 
 use crate::{
     error::AppError,
     features::{
-        catalog::dto::{parse_images, serialize_images, ImageObject, UserRole},
+        catalog::authz::{CurrentUser, ensure_owner_or_admin},
+        catalog::dto::{UserRole, parse_images, serialize_images},
         users::{
             dto::{CreateUserDto, UpdateUserDto, UserResponse},
             model::{self, Entity as User},
@@ -31,6 +32,38 @@ fn role_from_db(raw: &str) -> UserRole {
         "creator" | "artist" => UserRole::Creator,
         _ => UserRole::Listener,
     }
+}
+
+fn validate_public_registration(
+    role: Option<UserRole>,
+    subscription_plan: Option<&str>,
+) -> Result<(), AppError> {
+    if role.is_some_and(|role| role != UserRole::Listener) {
+        return Err(AppError::Forbidden(
+            "El registro público solo permite el rol LISTENER".to_string(),
+        ));
+    }
+    if subscription_plan.is_some_and(|plan| !plan.trim().eq_ignore_ascii_case("FREE")) {
+        return Err(AppError::Forbidden(
+            "El registro público solo permite el plan FREE".to_string(),
+        ));
+    }
+
+    Ok(())
+}
+
+fn authorize_profile_update(
+    current_user: &CurrentUser,
+    user_id: i32,
+    updates_subscription_plan: bool,
+) -> Result<(), AppError> {
+    ensure_owner_or_admin(current_user, Some(user_id))?;
+    if updates_subscription_plan && current_user.role != UserRole::Admin {
+        return Err(AppError::Forbidden(
+            "Solo un administrador puede cambiar el plan de suscripción".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 fn to_response(user: model::Model) -> UserResponse {
@@ -73,12 +106,9 @@ pub async fn create(
         ));
     }
 
-    let role = payload.role.unwrap_or(UserRole::Listener);
-    let plan = payload
-        .subscription_plan
-        .map(|p| p.trim().to_uppercase())
-        .filter(|p| !p.is_empty())
-        .unwrap_or_else(|| "FREE".to_string());
+    validate_public_registration(payload.role, payload.subscription_plan.as_deref())?;
+    let role = UserRole::Listener;
+    let plan = "FREE".to_string();
     let country = payload
         .country
         .map(|c| c.trim().to_uppercase())
@@ -107,6 +137,19 @@ pub async fn list(State(state): State<AppState>) -> Result<Json<Vec<UserResponse
     Ok(Json(items))
 }
 
+// GET /api/users/me
+pub async fn get_me(
+    State(state): State<AppState>,
+    current_user: CurrentUser,
+) -> Result<Json<UserResponse>, AppError> {
+    let found = User::find_by_id(current_user.id)
+        .one(&state.db)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Usuario autenticado no encontrado".to_string()))?;
+
+    Ok(Json(to_response(found)))
+}
+
 // GET /api/users/{id}
 pub async fn get_by_id(
     State(state): State<AppState>,
@@ -124,8 +167,11 @@ pub async fn get_by_id(
 pub async fn update(
     State(state): State<AppState>,
     Path(id): Path<i32>,
+    current_user: CurrentUser,
     Json(payload): Json<UpdateUserDto>,
 ) -> Result<Json<UserResponse>, AppError> {
+    authorize_profile_update(&current_user, id, payload.subscription_plan.is_some())?;
+
     let existing = User::find_by_id(id)
         .one(&state.db)
         .await?
@@ -180,4 +226,45 @@ pub async fn delete(
         return Err(AppError::NotFound(format!("Usuario {} no encontrado", id)));
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{authorize_profile_update, validate_public_registration};
+    use crate::features::catalog::{authz::CurrentUser, dto::UserRole};
+
+    #[test]
+    fn public_registration_rejects_privileged_roles() {
+        assert!(validate_public_registration(Some(UserRole::Admin), None).is_err());
+        assert!(validate_public_registration(Some(UserRole::Creator), None).is_err());
+        assert!(validate_public_registration(Some(UserRole::Artist), None).is_err());
+    }
+
+    #[test]
+    fn public_registration_rejects_paid_plans() {
+        assert!(validate_public_registration(None, Some("PRO")).is_err());
+    }
+
+    #[test]
+    fn public_registration_allows_listener_on_free_plan() {
+        assert!(validate_public_registration(Some(UserRole::Listener), Some("FREE")).is_ok());
+        assert!(validate_public_registration(None, None).is_ok());
+    }
+
+    #[test]
+    fn profile_updates_are_limited_to_owner_and_admin() {
+        let listener = CurrentUser {
+            id: 7,
+            role: UserRole::Listener,
+        };
+        let admin = CurrentUser {
+            id: 9,
+            role: UserRole::Admin,
+        };
+
+        assert!(authorize_profile_update(&listener, 7, false).is_ok());
+        assert!(authorize_profile_update(&listener, 8, false).is_err());
+        assert!(authorize_profile_update(&listener, 7, true).is_err());
+        assert!(authorize_profile_update(&admin, 8, true).is_ok());
+    }
 }

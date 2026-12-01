@@ -7,3 +7,7 @@ pub mod track_lyric;
 pub mod direct_message;
 pub mod ticket;
 pub mod ticket_message;
+pub mod external_tracks;
+pub mod ai_rag_documents;
+pub mod playlist;
+pub mod playlist_track;

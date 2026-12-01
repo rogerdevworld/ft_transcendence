@@ -7,13 +7,16 @@ export type ApiModule =
   | "users"
   | "artists"
   | "admins"
+  | "playlists"
   | "studio"
   | "uploads"
   | "auth"
   | "dm"
   | "tickets"
   | "webrtc"
-  | "ai";
+  | "ai"
+  | "spotify";
+
 
 export interface ApiEndpoint {
   id: string;
@@ -24,19 +27,26 @@ export interface ApiEndpoint {
   description: string;
   authRequired: boolean;
   sampleBody?: Record<string, unknown>;
-  sampleResponse: Record<string, unknown>;
+  sampleResponse: Record<string, unknown> | unknown[];
 }
 
 /**
-- Flujo de autenticación actual (Auth 2FA + Sesión en Redis):
-- 1) POST /api/auth/login -> Valida email y password, genera un challenge 2FA de 6 dígitos
--    en Redis (`auth:2fa:{challenge_id}`, TTL 300s, máx. 5 intentos) y responde 202 Accepted.
-- 2) POST /api/auth/verify-2fa -> Verifica `challenge_id` y `code`, consume el challenge de un
--    solo uso, crea la sesión en Redis (`auth:session:{token}`, TTL 86400s) con `SessionData`
--    (`user_id`, `role`) y devuelve el `access_token` (`Bearer`).
-- 3) Peticiones autenticadas -> Se envía `Authorization: Bearer <access_token>` en las cabeceras;
--    el extractor `CurrentUser` lee la sesión desde Redis y los helpers `ensure_creator_or_admin` /
--    `ensure_owner_or_admin` validan permisos según `UserRole`.
+ * Flujos de autenticación actuales:
+ * - Login local (Auth 2FA + Sesión en Redis):
+ *   1) POST /api/auth/login -> Valida email y password, genera un challenge 2FA de 6 dígitos
+ *      en Redis (`auth:2fa:{challenge_id}`, TTL 300s, máx. 5 intentos) y responde 202 Accepted.
+ *   2) POST /api/auth/verify-2fa -> Verifica `challenge_id` y `code`, consume el challenge de un
+ *      solo uso, crea la sesión en Redis (`auth:session:{token}`, TTL 86400s) con `SessionData`
+ *      (`user_id`, `role`) y devuelve el `access_token` (`Bearer`).
+ * - Login externo (OAuth 2.0 Google / Intra 42):
+ *   1) GET /api/auth/google o GET /api/auth/42 -> Guarda `state` efímero en Redis (`auth:oauth:state:{provider}:{state}`,
+ *      TTL 300s) y redirige al proveedor.
+ *   2) GET /api/auth/google/callback o GET /api/auth/42/callback -> Valida y consume `state`, intercambia `code`
+ *      por token y perfil, resuelve/vincula/crea el usuario en `users` (`google_id` / `intra_id` o `email`) y
+ *      abre la misma sesión en Redis (`auth:session:{token}`, TTL 86400s) devolviendo `access_token` (`Bearer`).
+ * - Peticiones autenticadas -> Se envía `Authorization: Bearer <access_token>` en las cabeceras;
+ *   el extractor `CurrentUser` lee la sesión desde Redis y los helpers `ensure_creator_or_admin` /
+ *   `ensure_owner_or_admin` validan permisos según `UserRole`.
  */
 export const AUTH_FLOW_DOC = {
   steps: [
@@ -54,6 +64,12 @@ export const AUTH_FLOW_DOC = {
     },
     {
       step: 3,
+      endpoint: "GET /api/auth/google | GET /api/auth/42 (+ /callback)",
+      detail:
+        "Valida state en Redis (300s), vincula o crea usuario en users (google_id / intra_id / email) y emite sesión Bearer en Redis (86400s).",
+    },
+    {
+      step: 4,
       endpoint: "Header Authorization: Bearer <token>",
       detail:
         "Resuelto en backend vía extractor CurrentUser y validado con ensure_creator_or_admin / ensure_owner_or_admin.",
@@ -62,10 +78,10 @@ export const AUTH_FLOW_DOC = {
 } as const;
 
 /**
-- Microservicio local de IA (`ai-service` en red `music_rooms_net`, proxy desde `backend` en `/api/ai/*`):
-- - Embeddings y RAG: `nomic-embed-text` para vectores y similitud coseno; `qwen3.5:4b` en Ollama para generar respuestas.
-- - Recomendaciones musicales: ordena pistas candidatas según géneros, etiquetas y artistas/pistas afines.
-- - Voz a texto y traducción: convierte audio con `ffmpeg` (WAV mono 16 kHz), transcribe con `whisper.cpp` (`whisper-cli`) y opcionalmente traduce con `qwen3.5:4b`.
+ * Microservicio local de IA (`ai-service` en red `music_rooms_net`, proxy desde `backend` en `/api/ai/*`):
+ * - Embeddings y RAG: `nomic-embed-text` para vectores y similitud coseno; `qwen3.5:4b` en Ollama para generar respuestas.
+ * - Recomendaciones musicales: ordena pistas candidatas según géneros, etiquetas y artistas/pistas afines.
+ * - Voz a texto y traducción: convierte audio con `ffmpeg` (WAV mono 16 kHz), transcribe con `whisper.cpp` (`whisper-cli`) y opcionalmente traduce con `qwen3.5:4b`.
  */
 export const AI_SERVICE_DOC = {
   models: {
@@ -391,9 +407,17 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     method: "GET",
     path: "/api/users/me",
     summary: "Perfil del usuario autenticado",
-    description: "Devuelve datos de cuenta, plan actual, rol y preferencias del usuario.",
+    description: "Devuelve los datos de cuenta del usuario autenticado, incluyendo rol, plan, país e imágenes.",
     authRequired: true,
-    sampleResponse: { id: 1, username: "dj_nova", plan: "FREE", role: "user" },
+    sampleResponse: {
+      id: 1,
+      email: "dj_nova@example.com",
+      display_name: "DJ Nova",
+      role: "LISTENER",
+      subscription_plan: "FREE",
+      country: "ES",
+      images: [],
+    },
   },
   {
     id: "users-by-id",
@@ -411,12 +435,44 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     method: "PATCH",
     path: "/api/users/{id}",
     summary: "Actualizar perfil de usuario",
-    description: "Modifica nombre visible, bio o ajustes de reproducción del usuario.",
+    description:
+      "Permite al propio usuario o a un administrador actualizar nombre visible, país e imágenes. Solo un administrador puede cambiar el plan.",
     authRequired: true,
-    sampleBody: { bio: "Nuevos sets cada viernes" },
-    sampleResponse: { id: 1, updated: true },
+    sampleBody: { display_name: "DJ Nova", country: "ES", images: [] },
+    sampleResponse: {
+      id: 1,
+      email: "dj_nova@example.com",
+      display_name: "DJ Nova",
+      role: "LISTENER",
+      subscription_plan: "FREE",
+      country: "ES",
+      images: [],
+    },
   },
 
+  {
+    id: "users-create",
+    module: "users",
+    method: "POST",
+    path: "/api/users",
+    summary: "Registrar / crear nuevo usuario",
+    description:
+      "Registra una cuenta pública con rol `LISTENER` y plan `FREE`. Los valores `role` y `subscription_plan` solo pueden cambiarse mediante un flujo autorizado de administración.",
+    authRequired: false,
+    sampleBody: {
+      email: "nuevo@example.com",
+      password: "********",
+      display_name: "Nuevo DJ",
+    },
+    sampleResponse: {
+      id: 5,
+      email: "nuevo@example.com",
+      display_name: "Nuevo DJ",
+      role: "LISTENER",
+      subscription_plan: "FREE",
+      uri: "app:user:5",
+    },
+  },
   // ARTISTS & STUDIO
   {
     id: "artists-list",
@@ -444,27 +500,48 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     id: "studio-releases",
     module: "studio",
     method: "GET",
-    path: "/api/studio/releases",
+    path: "/api/me/studio/releases",
     summary: "Lanzamientos del creador en Studio",
-    description: "Lista borradores, archivos subidos y publicaciones del estudio del creador.",
+    description:
+      "Lista los lanzamientos propios del usuario autenticado con rol ARTIST o CREATOR. ADMIN puede consultar todos.",
+    authRequired: true,
+    sampleResponse: [{ id: 21, title: "Night Bus EP", artist: "Kairo Wave", status: "PUBLISHED" }],
+  },
+  {
+    id: "uploads-image",
+    module: "uploads",
+    method: "POST",
+    path: "/api/uploads/images",
+    summary: "Subir una imagen de perfil",
+    description:
+      "Recibe un archivo multipart `file` (JPEG, PNG o WebP, máximo 10 MB) y devuelve su URL e integridad SHA-256. Requiere sesión.",
     authRequired: true,
     sampleResponse: {
-      releases: [{ id: 21, title: "Night Bus EP", state: "published" }],
+      image: { url: "/media/images/avatar.webp", width: 512, height: 512 },
+      size_bytes: 4096,
+      sha256: "e3b0c44298fc1c149afbf4c8996fb924...",
     },
   },
   {
-    id: "uploads-init",
+    id: "uploads-media",
     module: "uploads",
     method: "POST",
-    path: "/api/uploads",
-    summary: "Subir archivo de audio con SHA-256",
-    description: "Recibe archivo o chunks, verifica integridad SHA-256 y prepara la pista.",
+    path: "/api/uploads/media",
+    summary: "Subir audio o vídeo de creador",
+    description:
+      "Recibe multipart con `file`, `title`, `artist` y `media_kind` opcional (AUDIO, VIDEO, PODCAST o AUDIOBOOK), máximo 500 MB. Requiere rol ARTIST, CREATOR o ADMIN; la pista queda asociada al propietario autenticado.",
     authRequired: true,
-    sampleBody: { filename: "track.flac", sha256: "e3b0c44298fc1c149afbf4c8996fb924..." },
-    sampleResponse: { upload_id: "upl_9821", verified: true },
+    sampleResponse: {
+      track_id: 21,
+      title: "Night Bus",
+      artist: "Kairo Wave",
+      media_kind: "AUDIO",
+      sha256: "e3b0c44298fc1c149afbf4c8996fb924...",
+      asset: { file_size: 4096, chunk_size: 1048576, total_chunks: 1, mime_type: "audio/mpeg" },
+    },
   },
 
-  // AUTH & 2FA (REDIS)
+  // AUTH, 2FA & OAUTH (REDIS)
   {
     id: "auth-login-2fa",
     module: "auth",
@@ -499,6 +576,66 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       token_type: "Bearer",
       expires_in: 86400,
       user: { id: 1, email: "user@example.com", display_name: "dj_nova", role: "LISTENER" },
+    },
+  },
+  {
+    id: "auth-google-login",
+    module: "auth",
+    method: "GET",
+    path: "/api/auth/google",
+    summary: "Inicia login con Google OAuth 2.0",
+    description:
+      "Genera un state de un solo uso en Redis (`auth:oauth:state:google:{state}`, TTL 300s) y redirige al consentimiento de Google.",
+    authRequired: false,
+    sampleResponse: {
+      status: 307,
+      redirect_to: "https://accounts.google.com/o/oauth2/v2/auth?...",
+    },
+  },
+  {
+    id: "auth-google-callback",
+    module: "auth",
+    method: "GET",
+    path: "/api/auth/google/callback",
+    summary: "Callback Google OAuth: vincula/crea usuario y abre sesión Redis",
+    description:
+      "Valida y consume `state` en Redis, intercambia `code` por token y perfil de Google, vincula por `google_id` o `email` (o crea usuario en `users`) y devuelve `access_token` Bearer con sesión en Redis.",
+    authRequired: false,
+    sampleResponse: {
+      access_token: "9b1d4e3f-6f4a-4c2e-9a0b-abcdef123456",
+      token_type: "Bearer",
+      expires_in: 86400,
+      user: { id: 3, email: "user@gmail.com", display_name: "Usuario Google", role: "LISTENER" },
+    },
+  },
+  {
+    id: "auth-42-login",
+    module: "auth",
+    method: "GET",
+    path: "/api/auth/42",
+    summary: "Inicia login con Intra 42 OAuth 2.0",
+    description:
+      "Genera un state de un solo uso en Redis (`auth:oauth:state:42:{state}`, TTL 300s) y redirige a la autorización de Intra 42.",
+    authRequired: false,
+    sampleResponse: {
+      status: 307,
+      redirect_to: "https://api.intra.42.fr/oauth/authorize?...",
+    },
+  },
+  {
+    id: "auth-42-callback",
+    module: "auth",
+    method: "GET",
+    path: "/api/auth/42/callback",
+    summary: "Callback Intra 42 OAuth: vincula/crea usuario y abre sesión Redis",
+    description:
+      "Valida y consume `state` en Redis, intercambia `code` por token y `/v2/me` de 42, vincula por `intra_id` o `email` (o crea usuario en `users`) y devuelve `access_token` Bearer con sesión en Redis.",
+    authRequired: false,
+    sampleResponse: {
+      access_token: "4e3f6f4a-9b1d-4c2e-9a0b-654321fedcba",
+      token_type: "Bearer",
+      expires_in: 86400,
+      user: { id: 4, email: "cadet@student.42.fr", display_name: "cadet_login", role: "LISTENER" },
     },
   },
 
@@ -706,6 +843,48 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     sampleResponse: { delivered: true, scope: "swarm" },
   },
 
+  // SPOTIFY INTEGRATION & RAG INDEXING
+  {
+    id: "spotify-track-get",
+    module: "spotify",
+    method: "GET",
+    path: "/api/spotify/tracks/{external_id}",
+    summary: "Consultar pista normalizada desde Spotify",
+    description:
+      "Obtiene o reutiliza el token Client Credentials cacheado en Redis y devuelve la pista de Spotify normalizada sin persistirla.",
+    authRequired: false,
+    sampleResponse: {
+      provider: "spotify",
+      external_id: "4cOdK2wGLETKBW3PvgPWqT",
+      title: "Never Gonna Give You Up",
+      artists: ["Rick Astley"],
+      album_title: "Whenever You Need Somebody",
+      duration_ms: 213573,
+      popularity: 85,
+    },
+  },
+  {
+    id: "spotify-track-import",
+    module: "spotify",
+    method: "POST",
+    path: "/api/spotify/tracks/import",
+    summary: "Importar pista de Spotify a MariaDB y opcionalmente indexarla en RAG",
+    description:
+      "Consulta la pista en Spotify usando token en Redis, hace upsert en `external_tracks` vía SeaORM y, si `index_in_rag` es `true`, genera su embedding en `ai-service` (`/embed`) y lo guarda en `ai_rag_documents`.",
+    authRequired: true,
+    sampleBody: {
+      external_id: "4cOdK2wGLETKBW3PvgPWqT",
+      album_id: 1,
+      index_in_rag: true,
+    },
+    sampleResponse: {
+      id: 1,
+      provider: "spotify",
+      external_id: "4cOdK2wGLETKBW3PvgPWqT",
+      imported: true,
+    },
+  },
+
   // AI SERVICE (RAG, RECOMMENDATIONS & AUDIO)
   {
     id: "ai-rag-ingest",
@@ -786,5 +965,108 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       translation: "Detected audio transcript or lyrics",
       raw_output: "[00:00.000 --> 00:03.200] Letra o transcripción detectada del audio",
     },
+  },
+
+  //PLAYLISTS
+  {
+    id: "playlists-list",
+    module: "playlists",
+    method: "GET",
+    path: "/api/playlists",
+    summary: "Listar playlists públicas y del usuario",
+    description:
+      "Devuelve playlists públicas y, si se envía `Authorization: Bearer <token>`, también las privadas del usuario autenticado.",
+    authRequired: false,
+    sampleResponse: {
+      items: [
+        {
+          id: 1,
+          user_id: 1,
+          title: "Late Night Synth",
+          description: "Selección nocturna",
+          is_public: true,
+          tracks: [{ track_id: 4, position: 0 }],
+        },
+      ],
+    },
+  },
+  {
+    id: "playlists-create",
+    module: "playlists",
+    method: "POST",
+    path: "/api/playlists",
+    summary: "Crear playlist",
+    description:
+      "Crea una playlist asociada al usuario de la sesión en Redis y vincula opcionalmente `track_ids` en `playlist_tracks`.",
+    authRequired: true,
+    sampleBody: {
+      title: "Late Night Synth",
+      description: "Selección nocturna",
+      is_public: true,
+      track_ids: [1, 4],
+    },
+    sampleResponse: {
+      id: 1,
+      user_id: 1,
+      title: "Late Night Synth",
+      description: "Selección nocturna",
+      is_public: true,
+      tracks: [
+        { track_id: 1, position: 0 },
+        { track_id: 4, position: 1 },
+      ],
+    },
+  },
+  {
+    id: "playlists-detail",
+    module: "playlists",
+    method: "GET",
+    path: "/api/playlists/{id}",
+    summary: "Obtener detalle de playlist",
+    description:
+      "Devuelve la playlist y sus pistas ordenadas por `position`; si es privada, exige ser el propietario.",
+    authRequired: false,
+    sampleResponse: {
+      id: 1,
+      user_id: 1,
+      title: "Late Night Synth",
+      is_public: true,
+      tracks: [{ track_id: 4, position: 0 }],
+    },
+  },
+  {
+    id: "playlists-update",
+    module: "playlists",
+    method: "PATCH",
+    path: "/api/playlists/{id}",
+    summary: "Editar playlist o añadir/quitar pistas",
+    description:
+      "Actualiza `title`, `description`, `is_public`, añade `add_track_ids` o elimina `remove_track_ids` (solo propietario).",
+    authRequired: true,
+    sampleBody: {
+      title: "Late Night Synth Vol. 2",
+      add_track_ids: [7],
+      remove_track_ids: [1],
+    },
+    sampleResponse: {
+      id: 1,
+      user_id: 1,
+      title: "Late Night Synth Vol. 2",
+      is_public: true,
+      tracks: [
+        { track_id: 4, position: 0 },
+        { track_id: 7, position: 1 },
+      ],
+    },
+  },
+  {
+    id: "playlists-delete",
+    module: "playlists",
+    method: "DELETE",
+    path: "/api/playlists/{id}",
+    summary: "Eliminar playlist",
+    description: "Elimina la playlist y sus relaciones en `playlist_tracks` (solo propietario).",
+    authRequired: true,
+    sampleResponse: { status: 204 },
   },
 ];

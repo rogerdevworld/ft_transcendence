@@ -4,7 +4,6 @@ import {
   BookOpen,
   ChevronLeft,
   ChevronRight,
-  CircleUserRound,
   Clapperboard,
   Headphones,
   Heart,
@@ -15,6 +14,7 @@ import {
   Maximize2,
   Mic2,
   Moon,
+  Music2,
   MoreHorizontal,
   Pause,
   PictureInPicture2,
@@ -33,16 +33,31 @@ import {
   X,
 } from "lucide-react";
 import { ImageWithFallback } from "@/app/components/figma/ImageWithFallback";
+import { AccountMenu } from "@/app/components/account-menu";
 
 type MediaItem = {
   title: string;
   creator: string;
-  type: "Movie" | "Series" | "Podcast" | "Audiobook" | "Live";
+  type: "Music" | "Movie" | "Series" | "Podcast" | "Audiobook" | "Live";
   image: string;
   meta: string;
 };
 
 const items: MediaItem[] = [
+  {
+    title: "Open Frequencies",
+    creator: "Mira Sol",
+    type: "Music",
+    image: "https://images.unsplash.com/photo-1511379938547-c1f69419868d?auto=format&fit=crop&w=900&q=85",
+    meta: "3m 42s",
+  },
+  {
+    title: "Afterglow",
+    creator: "The Slow Signals",
+    type: "Music",
+    image: "https://images.unsplash.com/photo-1516280440614-37939bbacd81?auto=format&fit=crop&w=900&q=85",
+    meta: "4m 08s",
+  },
   {
     title: "After Midnight",
     creator: "Mira Sol Pictures",
@@ -185,7 +200,25 @@ const items: MediaItem[] = [
   },
 ];
 
-const filters = ["All", "Movies", "Series", "Podcasts", "Audiobooks", "Live"];
+const filterOptions = [
+  { label: "All", section: "ALL", icon: LayoutGrid },
+  { label: "Music", section: "MUSIC", icon: Music2 },
+  { label: "Movies", section: "VIDEO", icon: Clapperboard },
+  { label: "Series", section: "VIDEO", icon: Tv2 },
+  { label: "Live", section: "VIDEO", icon: Radio },
+  { label: "Podcasts", section: "PODCAST", icon: Mic2 },
+  { label: "Audiobooks", section: "AUDIOBOOK", icon: BookOpen },
+];
+
+const filters = filterOptions.map(({ label }) => label);
+
+function matchesFilter(item: MediaItem, filter: string) {
+  return (
+    filter === "All" ||
+    item.type === filter ||
+    `${item.type}s` === filter
+  );
+}
 
 function IconButton({
   label,
@@ -224,10 +257,7 @@ export default function App() {
 
   const visibleItems = useMemo(() => {
     return items.filter((item) => {
-      const filterMatch =
-        activeFilter === "All" ||
-        item.type === activeFilter ||
-        `${item.type}s` === activeFilter;
+      const filterMatch = matchesFilter(item, activeFilter);
       const searchMatch = `${item.title} ${item.creator} ${item.type}`
         .toLowerCase()
         .includes(query.toLowerCase());
@@ -236,11 +266,12 @@ export default function App() {
   }, [activeFilter, query]);
 
   const shelves = [
-    { title: "Movies", eyebrow: "01 / Feature films", type: "Movie" as const },
-    { title: "Series", eyebrow: "02 / Episodic stories", type: "Series" as const },
-    { title: "Podcasts", eyebrow: "03 / Listen & learn", type: "Podcast" as const },
-    { title: "Audiobooks", eyebrow: "04 / Long-form listening", type: "Audiobook" as const },
-    { title: "Live now", eyebrow: "05 / Happening now", type: "Live" as const },
+    { title: "Music", eyebrow: "01 / Albums & singles", type: "Music" as const },
+    { title: "Movies", eyebrow: "02 / Feature films", type: "Movie" as const },
+    { title: "Series", eyebrow: "03 / Episodic stories", type: "Series" as const },
+    { title: "Live now", eyebrow: "04 / Happening now", type: "Live" as const },
+    { title: "Podcasts", eyebrow: "05 / Listen & learn", type: "Podcast" as const },
+    { title: "Audiobooks", eyebrow: "06 / Long-form listening", type: "Audiobook" as const },
   ].filter(
     (shelf) =>
       activeFilter === "All" ||
@@ -249,13 +280,36 @@ export default function App() {
   );
 
   const categoryCards = [
+    { label: "Music", note: "Albums & singles", icon: Music2 },
     { label: "Movies", note: "Films & documentaries", icon: Clapperboard },
     { label: "Series", note: "Shows & originals", icon: Tv2 },
+    { label: "Live", note: "Events & broadcasts", icon: Radio },
     { label: "Podcasts", note: "Talks & stories", icon: Mic2 },
     { label: "Audiobooks", note: "Books, read aloud", icon: Headphones },
-    { label: "Live", note: "Events & broadcasts", icon: Radio },
-    { label: "More", note: "Music, courses & kids", icon: LayoutGrid },
   ];
+
+  const activeFilterOption =
+    filterOptions.find(({ label }) => label === activeFilter) ?? filterOptions[0];
+  const ActiveFilterIcon = activeFilterOption.icon;
+
+  const selectFilter = (filter: string) => {
+    setActiveFilter(filter);
+    if (filter === "All" || matchesFilter(selected, filter)) return;
+
+    const nextSelected = items.find((item) => matchesFilter(item, filter));
+    if (nextSelected) {
+      setSelected(nextSelected);
+      setDetailsOpen(true);
+      setPlaying(false);
+      setLiked(false);
+    }
+  };
+
+  const moveFilter = (direction: -1 | 1) => {
+    const currentIndex = filters.indexOf(activeFilter);
+    const nextIndex = (currentIndex + direction + filters.length) % filters.length;
+    selectFilter(filters[nextIndex]);
+  };
 
   const chooseItem = (item: MediaItem) => {
     setSelected(item);
@@ -270,14 +324,20 @@ export default function App() {
         <header className="fixed inset-x-0 top-0 z-30 flex h-[72px] items-center gap-3 border-b border-border bg-background px-3 md:px-5">
           <div className="flex w-[220px] shrink-0 items-center gap-3 lg:w-[252px]">
             <div className="grid size-9 place-items-center rounded-full bg-foreground text-background">
-              <span className="font-[DM_Mono] text-sm font-bold tracking-[-0.12em]">PL</span>
+              <ActiveFilterIcon size={17} strokeWidth={1.8} className="text-red-500" />
             </div>
-            <span className="hidden text-sm font-semibold tracking-tight sm:block">PLAIN / MEDIA</span>
+            <span className="min-w-0 truncate text-sm font-semibold tracking-tight">
+              42 BASE <span className="text-muted-foreground">/ {activeFilterOption.section}</span>
+            </span>
           </div>
 
-          <div className="hidden items-center gap-1 lg:flex">
-            <IconButton label="Back"><ChevronLeft size={18} /></IconButton>
-            <IconButton label="Forward"><ChevronRight size={18} /></IconButton>
+          <div className="flex shrink-0 items-center gap-1">
+            <IconButton label="Previous content filter" onClick={() => moveFilter(-1)}>
+              <ChevronLeft size={18} />
+            </IconButton>
+            <IconButton label="Next content filter" onClick={() => moveFilter(1)}>
+              <ChevronRight size={18} />
+            </IconButton>
           </div>
 
           <label className="relative mx-auto flex h-11 w-full max-w-[620px] items-center rounded-full border border-border bg-card px-4 transition focus-within:border-foreground">
@@ -295,10 +355,12 @@ export default function App() {
             <IconButton label={dark ? "Use light mode" : "Use dark mode"} onClick={() => setDark(!dark)}>
               {dark ? <Sun size={18} /> : <Moon size={18} />}
             </IconButton>
-            <div className="hidden sm:block"><IconButton label="Notifications"><Bell size={18} /></IconButton></div>
-            <div className="ml-1 grid size-9 place-items-center rounded-full border border-foreground bg-foreground text-background">
-              <CircleUserRound size={20} />
+            <div className="hidden sm:block">
+              <IconButton label="Notifications">
+                <Bell size={18} />
+              </IconButton>
             </div>
+            <AccountMenu />
           </div>
         </header>
 
@@ -307,10 +369,8 @@ export default function App() {
             className="flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto [scrollbar-width:none]"
             aria-label="Primary"
           >
-            <IconButton label="Home" active={activeFilter === "All"} onClick={() => setActiveFilter("All")}><Home size={20} /></IconButton>
-            <IconButton label="Discover"><Sparkles size={20} /></IconButton>
-            <IconButton label="Library"><Library size={20} /></IconButton>
-            {categoryCards.map(({ label, icon: CategoryIcon }) => {
+            <IconButton label="Home" active={activeFilter === "All"} onClick={() => selectFilter("All")}><Home size={20} /></IconButton>
+            {categoryCards.filter(({ label }) => label !== "More").map(({ label, icon: CategoryIcon }) => {
               const selectedCategory =
                 activeFilter === label ||
                 (label === "Movies" && activeFilter === "Movie") ||
@@ -322,15 +382,19 @@ export default function App() {
                   key={label}
                   label={label}
                   active={selectedCategory}
-                  onClick={() => setActiveFilter(label)}
+                  onClick={() => selectFilter(label)}
                 >
                   <CategoryIcon size={19} strokeWidth={1.7} />
                 </IconButton>
               );
             })}
-            <IconButton label="Audio settings"><SlidersHorizontal size={20} /></IconButton>
+            <IconButton label="Library"><Library size={20} /></IconButton>
+            <IconButton label="Discover" onClick={() => selectFilter("All")}>
+              <Sparkles size={20} />
+            </IconButton>
           </nav>
           <div className="my-3 h-px w-8 shrink-0 bg-border" />
+          <IconButton label="Audio settings"><SlidersHorizontal size={20} /></IconButton>
           <IconButton label="Add content"><Plus size={20} /></IconButton>
         </aside>
 
@@ -344,24 +408,25 @@ export default function App() {
               {filters.map((filter) => (
                 <button
                   key={filter}
-                  onClick={() => setActiveFilter(filter)}
+                  onClick={() => selectFilter(filter)}
                   className={`whitespace-nowrap rounded-full border px-4 py-2 text-xs font-semibold transition ${
                     activeFilter === filter
-                      ? "border-foreground bg-foreground text-background"
+                      ? "border-red-500/60 bg-foreground text-background"
                       : "border-border bg-transparent text-muted-foreground hover:border-foreground hover:text-foreground"
                   }`}
                 >
+                  {activeFilter === filter && <span aria-hidden className="mr-2 inline-block size-1.5 rounded-full bg-red-500" />}
                   {filter}
                 </button>
               ))}
             </div>
 
             <section className="mb-10 grid min-h-[310px] overflow-hidden rounded-xl border border-border bg-card lg:grid-cols-[1.4fr_0.6fr]">
-              <div className="relative min-h-[330px] overflow-hidden bg-muted">
+              <div className="group relative min-h-[330px] overflow-hidden bg-muted">
                 <ImageWithFallback
                   src={selected.image}
                   alt={`${selected.title} featured artwork`}
-                  className="absolute inset-0 size-full object-cover grayscale"
+                  className="absolute inset-0 size-full object-cover grayscale transition duration-500 group-hover:grayscale-0"
                 />
                 <div className="absolute inset-0 bg-gradient-to-r from-black/80 via-black/25 to-transparent" />
                 <div className="absolute inset-x-0 bottom-0 p-6 text-white md:p-8">
@@ -416,7 +481,7 @@ export default function App() {
                 {categoryCards.map(({ label, note, icon: CategoryIcon }) => (
                   <button
                     key={label}
-                    onClick={() => setActiveFilter(label)}
+                    onClick={() => selectFilter(label)}
                     className={`group min-h-32 border-b border-r border-border p-4 text-left transition md:min-h-36 ${
                       activeFilter === label ? "bg-foreground text-background" : "hover:bg-secondary"
                     }`}
@@ -444,37 +509,6 @@ export default function App() {
               />
             ))}
 
-            {(activeFilter === "All" || activeFilter === "More") && (
-              <section className="mb-12">
-                <div className="mb-5 flex items-end justify-between">
-                  <div>
-                    <p className="mb-1 font-[DM_Mono] text-[10px] uppercase tracking-[0.18em] text-muted-foreground">06 / Beyond the usual</p>
-                    <h2 className="text-2xl font-semibold tracking-[-0.045em]">More to explore</h2>
-                  </div>
-                  <button className="text-xs font-semibold text-muted-foreground transition hover:text-foreground">View all</button>
-                </div>
-                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                  {[
-                    { title: "Documentaries", count: "184 films", icon: Clapperboard },
-                    { title: "Video courses", count: "62 collections", icon: Play },
-                    { title: "Music sessions", count: "96 performances", icon: Headphones },
-                    { title: "Kids & family", count: "Safe for everyone", icon: Sparkles },
-                  ].map(({ title, count, icon: MoreIcon }, index) => (
-                    <button
-                      key={title}
-                      className="group flex min-h-28 items-end justify-between rounded-lg border border-border bg-card p-4 text-left transition hover:bg-foreground hover:text-background"
-                    >
-                      <div>
-                        <span className="font-[DM_Mono] text-[9px] text-muted-foreground">0{index + 1}</span>
-                        <h3 className="mt-4 text-sm font-semibold">{title}</h3>
-                        <p className="mt-1 text-[11px] text-muted-foreground">{count}</p>
-                      </div>
-                      <MoreIcon size={20} strokeWidth={1.5} className="transition-transform group-hover:-translate-y-1" />
-                    </button>
-                  ))}
-                </div>
-              </section>
-            )}
           </div>
         </main>
 
@@ -484,8 +518,12 @@ export default function App() {
               <span className="font-[DM_Mono] text-[10px] uppercase tracking-[0.18em] text-muted-foreground">Now playing</span>
               <IconButton label="Close details" onClick={() => setDetailsOpen(false)}><X size={17} /></IconButton>
             </div>
-            <div className="aspect-[4/5] overflow-hidden rounded-lg bg-muted">
-              <ImageWithFallback src={selected.image} alt={`${selected.title} cover`} className="size-full object-cover grayscale" />
+            <div className="group aspect-[4/5] overflow-hidden rounded-lg bg-muted">
+              <ImageWithFallback
+                src={selected.image}
+                alt={`${selected.title} cover`}
+                className="size-full object-cover grayscale transition duration-500 group-hover:grayscale-0"
+              />
             </div>
             <div className="mt-5 flex items-start justify-between gap-3">
               <div>
@@ -497,7 +535,11 @@ export default function App() {
             <div className="mt-6 rounded-lg border border-border p-4">
               <p className="font-[DM_Mono] text-[10px] uppercase tracking-[0.16em] text-muted-foreground">Up next</p>
               <div className="mt-4 flex gap-3">
-                <ImageWithFallback src={items[1].image} alt="" className="size-14 rounded-md object-cover grayscale" />
+                <ImageWithFallback
+                  src={items[1].image}
+                  alt=""
+                  className="size-14 rounded-md object-cover grayscale transition duration-500 hover:grayscale-0"
+                />
                 <div className="min-w-0">
                   <p className="truncate text-sm font-semibold">{items[1].title}</p>
                   <p className="mt-1 text-xs text-muted-foreground">{items[1].type} · {items[1].meta}</p>
@@ -512,7 +554,11 @@ export default function App() {
 
         <footer className="fixed inset-x-0 bottom-0 z-40 grid h-[86px] grid-cols-[1fr_auto] items-center border-t border-border bg-background px-3 md:grid-cols-[1fr_1.4fr_1fr] md:px-5">
           <div className="flex min-w-0 items-center gap-3">
-            <ImageWithFallback src={selected.image} alt="" className="size-12 shrink-0 rounded-md object-cover grayscale" />
+            <ImageWithFallback
+              src={selected.image}
+              alt=""
+              className="size-12 shrink-0 rounded-md object-cover grayscale transition duration-500 hover:grayscale-0"
+            />
             <div className="min-w-0">
               <p className="truncate text-sm font-semibold">{selected.title}</p>
               <p className="truncate text-[11px] text-muted-foreground">{selected.creator}</p>
@@ -576,6 +622,7 @@ function MediaSection({
   progress?: boolean;
 }) {
   const typeIcons = {
+    Music: Music2,
     Movie: Clapperboard,
     Series: Play,
     Podcast: Mic2,

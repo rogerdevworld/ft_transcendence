@@ -1,23 +1,23 @@
 use axum::{
+    Json,
     extract::{Multipart, State},
     http::StatusCode,
-    Json,
 };
 use sea_orm::{ActiveModelTrait, Set};
+use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 use tokio::{fs, io::AsyncWriteExt};
 use uuid::Uuid;
-use sha2::{Digest, Sha256};
 
 use crate::{
     error::AppError,
     features::{
-        catalog::dto::{ImageObject, MediaAssetDto, MediaKind, VideoChunkDto, parse_images, },
-        uploads::dto::{ImageUploadResponse, MediaUploadResponse},
-        media_delivery::handlers::build_chunk_metadata,
-        tracks::model::{
-            self, calculate_total_chunks, AssetActiveModel, DEFAULT_CHUNK_SIZE,
+        catalog::{
+            authz::{CurrentUser, ensure_creator_or_admin},
+            dto::{ImageObject, MediaAssetDto, MediaKind, VideoChunkDto},
         },
+        tracks::model::{self, AssetActiveModel, DEFAULT_CHUNK_SIZE, calculate_total_chunks},
+        uploads::dto::{ImageUploadResponse, MediaUploadResponse},
     },
     state::AppState,
 };
@@ -26,7 +26,9 @@ const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024; // 10 MB
 const MAX_MEDIA_BYTES: usize = 500 * 1024 * 1024; // 500 MB (ajustable por env)
 
 fn uploads_root_dir() -> PathBuf {
-    std::env::var("UPLOADS_DIR").unwrap_or_else(|_| "./uploads".to_string()).into()
+    std::env::var("UPLOADS_DIR")
+        .unwrap_or_else(|_| "./uploads".to_string())
+        .into()
 }
 
 fn public_media_base_url() -> String {
@@ -119,19 +121,13 @@ fn build_video_chunks_with_hash(
 
 // POST /api/uploads/images
 pub async fn upload_image(
+    _current_user: CurrentUser,
     mut multipart: Multipart,
 ) -> Result<(StatusCode, Json<ImageUploadResponse>), AppError> {
     let mut file_bytes: Option<Vec<u8>> = None;
     let mut mime_type: Option<String> = None;
     let mut width: Option<u32> = None;
     let mut height: Option<u32> = None;
-    let bytes = file_bytes.ok_or_else(|| {
-        AppError::BadRequest("El campo multipart 'file' es obligatorio".to_string())
-    })?;
-    let sha256 = compute_sha256_hex(&bytes);
-    let mime = mime_type.unwrap_or_else(|| "application/octet-stream".to_string());
-    let ext = extension_for_image_mime(&mime)?;
-
     while let Some(field) = multipart
         .next_field()
         .await
@@ -170,6 +166,13 @@ pub async fn upload_image(
         }
     }
 
+    let bytes = file_bytes.ok_or_else(|| {
+        AppError::BadRequest("El campo multipart 'file' es obligatorio".to_string())
+    })?;
+    let sha256 = compute_sha256_hex(&bytes);
+    let mime = mime_type.unwrap_or_else(|| "application/octet-stream".to_string());
+    let ext = extension_for_image_mime(&mime)?;
+
     let dir = uploads_root_dir().join("images");
     fs::create_dir_all(&dir)
         .await
@@ -195,11 +198,7 @@ pub async fn upload_image(
     Ok((
         StatusCode::CREATED,
         Json(ImageUploadResponse {
-            image: ImageObject {
-                url,
-                width,
-                height,
-            },
+            image: ImageObject { url, width, height },
             stored_path,
             size_bytes,
             sha256,
@@ -210,8 +209,11 @@ pub async fn upload_image(
 // POST /api/uploads/media
 pub async fn upload_media(
     State(state): State<AppState>,
+    current_user: CurrentUser,
     mut multipart: Multipart,
 ) -> Result<(StatusCode, Json<MediaUploadResponse>), AppError> {
+    ensure_creator_or_admin(&current_user)?;
+
     let mut title: Option<String> = None;
     let mut artist: Option<String> = None;
     let mut requested_kind: Option<MediaKind> = None;
@@ -274,8 +276,8 @@ pub async fn upload_media(
         }
     }
 
-    let title = title
-        .ok_or_else(|| AppError::BadRequest("El campo 'title' es obligatorio".to_string()))?;
+    let title =
+        title.ok_or_else(|| AppError::BadRequest("El campo 'title' es obligatorio".to_string()))?;
     let artist = artist
         .ok_or_else(|| AppError::BadRequest("El campo 'artist' es obligatorio".to_string()))?;
     let bytes = file_bytes.ok_or_else(|| {
@@ -320,6 +322,7 @@ pub async fn upload_media(
         artist: Set(artist.clone()),
         media_kind: Set(media_kind_str.to_string()),
         source_kind: Set("LOCAL".to_string()),
+        owner_id: Set(Some(current_user.id)),
         external_source: Set(None),
         external_id: Set(None),
         duration_secs: Set(duration_secs.unwrap_or(0)),

@@ -10,6 +10,77 @@
 @import './themes/astro-vista.css';
 @import './themes/whatsapp.css';
 
+[data-theme='plain'] {
+  --background: #f8f8f6;
+  --foreground: #0a0a0a;
+  --card: #ffffff;
+  --card-foreground: #0a0a0a;
+  --popover: #ffffff;
+  --popover-foreground: #0a0a0a;
+  --primary: #0a0a0a;
+  --primary-foreground: #ffffff;
+  --secondary: #eeeeeb;
+  --secondary-foreground: #0a0a0a;
+  --muted: #e7e7e3;
+  --muted-foreground: #686864;
+  --accent: #eeeeeb;
+  --accent-foreground: #0a0a0a;
+  --destructive: #d4183d;
+  --destructive-foreground: #ffffff;
+  --border: rgb(10 10 10 / 14%);
+  --input: #eeeeeb;
+  --ring: #0a0a0a;
+  --chart-1: #0a0a0a;
+  --chart-2: #41413e;
+  --chart-3: #686864;
+  --chart-4: #999993;
+  --chart-5: #c5c5bf;
+  --sidebar: #f8f8f6;
+  --sidebar-foreground: #0a0a0a;
+  --sidebar-primary: #0a0a0a;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #eeeeeb;
+  --sidebar-accent-foreground: #0a0a0a;
+  --sidebar-border: rgb(10 10 10 / 14%);
+  --sidebar-ring: #0a0a0a;
+  --radius: 0.75rem;
+}
+
+[data-theme='plain'].dark {
+  --background: #090909;
+  --foreground: #f5f5f2;
+  --card: #101010;
+  --card-foreground: #f5f5f2;
+  --popover: #101010;
+  --popover-foreground: #f5f5f2;
+  --primary: #f5f5f2;
+  --primary-foreground: #090909;
+  --secondary: #1a1a1a;
+  --secondary-foreground: #f5f5f2;
+  --muted: #202020;
+  --muted-foreground: #999993;
+  --accent: #1a1a1a;
+  --accent-foreground: #f5f5f2;
+  --destructive: #d4183d;
+  --destructive-foreground: #f5f5f2;
+  --border: rgb(245 245 242 / 14%);
+  --input: #1a1a1a;
+  --ring: #f5f5f2;
+  --chart-1: #f5f5f2;
+  --chart-2: #c5c5bf;
+  --chart-3: #999993;
+  --chart-4: #686864;
+  --chart-5: #41413e;
+  --sidebar: #090909;
+  --sidebar-foreground: #f5f5f2;
+  --sidebar-primary: #f5f5f2;
+  --sidebar-primary-foreground: #090909;
+  --sidebar-accent: #1a1a1a;
+  --sidebar-accent-foreground: #f5f5f2;
+  --sidebar-border: rgb(245 245 242 / 14%);
+  --sidebar-ring: #f5f5f2;
+}
+
 body {
   @apply overscroll-none;
 }
@@ -18,16 +89,8 @@ body {
   --header-height: calc(var(--spacing, 0.25rem) * 12 + 1px);
 }
 
-/* Apply theme fonts to body for all themes */
-/* This ensures theme-specific fonts override Next.js font variables */
-/* Font variables are defined on [data-theme] (html element) */
-/* We need to override Next.js font variables on body to use html's values */
-/* Using initial removes the property, allowing parent (html) values to cascade */
 [data-theme] body {
-  /* Remove Next.js font variables to allow theme variables from html to cascade */
-  --font-sans: initial;
-  --font-mono: initial;
-  --font-serif: initial;
-  /* Apply font-family - will now resolve from html's [data-theme] variables */
-  font-family: var(--font-sans);
+  --font-sans: var(--font-manrope);
+  --font-mono: var(--font-dm-mono);
+  font-family: var(--font-manrope), sans-serif;
 }

@@ -1,13 +1,16 @@
-use axum::{extract::State, Json};
-use sea_orm::EntityTrait;
+use axum::{Json, extract::State};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 
 use crate::{
     error::AppError,
     features::{
-        catalog::dto::{MediaKind, PublishStatus, SourceKind, parse_images},
+        albums::handlers::parse_publish_status,
+        catalog::{
+            authz::{CurrentUser, ensure_creator_or_admin},
+            dto::{MediaKind, SourceKind, UserRole, parse_images},
+        },
         studio::dto::StudioReleaseDto,
-        tracks::model::Entity as Track,
-        albums::handlers::{ parse_publish_status }
+        tracks::model::{Column as TrackColumn, Entity as Track},
     },
     state::AppState,
 };
@@ -32,8 +35,17 @@ fn parse_source_kind(raw: &str) -> SourceKind {
 // GET /api/me/studio/releases
 pub async fn list_releases(
     State(state): State<AppState>,
+    current_user: CurrentUser,
 ) -> Result<Json<Vec<StudioReleaseDto>>, AppError> {
-    let tracks = Track::find().all(&state.db).await?;
+    ensure_creator_or_admin(&current_user)?;
+    let tracks = if current_user.role == UserRole::Admin {
+        Track::find().all(&state.db).await?
+    } else {
+        Track::find()
+            .filter(TrackColumn::OwnerId.eq(current_user.id))
+            .all(&state.db)
+            .await?
+    };
     let releases = tracks
         .into_iter()
         .map(|t| StudioReleaseDto {

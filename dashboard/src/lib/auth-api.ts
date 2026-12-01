@@ -33,6 +33,21 @@ export interface RegisterResponse {
 const TOKEN_KEY = 'access_token';
 const USER_KEY = 'current_user';
 
+function persistAccessToken(accessToken: string): void {
+  if (typeof window === 'undefined') return;
+
+  localStorage.setItem(TOKEN_KEY, accessToken);
+  const secure = window.location.protocol === 'https:' ? '; Secure' : '';
+  document.cookie = `${TOKEN_KEY}=${encodeURIComponent(accessToken)}; Path=/; Max-Age=86400; SameSite=Lax${secure}`;
+}
+
+function persistSession(data: Verify2faResponse): void {
+  if (typeof window === 'undefined') return;
+
+  persistAccessToken(data.access_token);
+  localStorage.setItem(USER_KEY, JSON.stringify(data.user));
+}
+
 export async function loginWithCredentials(payload: {
   email: string;
   password: string;
@@ -67,10 +82,7 @@ export async function verifyTwoFactor(payload: {
   }
 
   const data: Verify2faResponse = await res.json();
-  if (typeof window !== 'undefined') {
-    localStorage.setItem(TOKEN_KEY, data.access_token);
-    localStorage.setItem(USER_KEY, JSON.stringify(data.user));
-  }
+  persistSession(data);
   return data;
 }
 
@@ -89,7 +101,7 @@ export async function registerAccount(payload: RegisterPayload): Promise<Registe
   const data: RegisterResponse = await res.json().catch(() => ({}));
 
   if (typeof window !== 'undefined' && data.access_token) {
-    localStorage.setItem(TOKEN_KEY, data.access_token);
+    persistAccessToken(data.access_token);
     if (data.user) {
       localStorage.setItem(USER_KEY, JSON.stringify(data.user));
     }
@@ -118,4 +130,5 @@ export function clearSession(): void {
   if (typeof window === 'undefined') return;
   localStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(USER_KEY);
+  document.cookie = `${TOKEN_KEY}=; Path=/; Max-Age=0; SameSite=Lax`;
 }

@@ -16,6 +16,10 @@ pub struct Model {
     pub country: Option<String>,
     pub images: Option<String>,
     pub created_at: DateTimeWithTimeZone,
+    #[sea_orm(unique)]
+    pub google_id: Option<String>,
+    #[sea_orm(unique)]
+    pub intra_id: Option<i32>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
