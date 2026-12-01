@@ -87,35 +87,44 @@ export default function AppSidebar() {
   const pathname = usePathname();
   const router = useRouter();
   const filteredGroups = useFilteredNavGroups(navGroups);
-const [user, setUser] = useState<CurrentUserData | null>(null);
+  const [user, setUser] = useState<CurrentUserData | null>(null);
 
-useEffect(() => {
-  if (typeof window === 'undefined') return;
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
 
-  const savedUser = localStorage.getItem('current_user');
-  if (savedUser) {
-    try {
-      setUser(JSON.parse(savedUser));
-    } catch {
-      // ignorar JSON corrupto
-    }
-  }
-
-  const token = localStorage.getItem('access_token');
-  if (!token) return;
-
-  apiFetch('/api/users/me')
-    .then((res) => (res.ok ? res.json() : null))
-    .then((data) => {
-      if (data) {
-        setUser(data);
-        localStorage.setItem('current_user', JSON.stringify(data));
+    const syncCachedUser = () => {
+      const savedUser = localStorage.getItem('current_user');
+      if (!savedUser) {
+        setUser(null);
+        return;
       }
-    })
-    .catch(() => {});
-}, []);
 
-const avatarUrl = user?.images?.[0]?.url;
+      try {
+        setUser(JSON.parse(savedUser));
+      } catch {
+        setUser(null);
+      }
+    };
+    syncCachedUser();
+    window.addEventListener('auth-session-changed', syncCachedUser);
+
+    const token = localStorage.getItem('access_token');
+    if (token) {
+      apiFetch('/api/users/me')
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (data) {
+            setUser(data);
+            localStorage.setItem('current_user', JSON.stringify(data));
+          }
+        })
+        .catch(() => {});
+    }
+
+    return () => window.removeEventListener('auth-session-changed', syncCachedUser);
+  }, []);
+
+  const avatarUrl = user?.images?.[0]?.url;
   const headerTitle = user?.display_name || user?.email || 'Dashboard';
   const fallbackLetter = headerTitle.charAt(0).toUpperCase();
 
@@ -144,9 +153,7 @@ const avatarUrl = user?.images?.[0]?.url;
               <div className='grid flex-1 text-left text-sm leading-tight group-data-[collapsible=icon]:hidden'>
                 <span className='truncate font-semibold'>{headerTitle}</span>
                 {user?.email && (
-                  <span className='text-muted-foreground truncate text-xs'>
-                    {user.email}
-                  </span>
+                  <span className='text-muted-foreground truncate text-xs'>{user.email}</span>
                 )}
               </div>
             </SidebarMenuButton>
@@ -200,25 +207,20 @@ const avatarUrl = user?.images?.[0]?.url;
                         <span className='truncate text-xs text-white/55'>{user.email}</span>
                       )}
                       <span className='text-[10px] uppercase tracking-wider text-white/45'>
-                        {[user?.role, user?.subscription_plan].filter(Boolean).join(' · ') || 'ADMIN'}
+                        {[user?.role, user?.subscription_plan].filter(Boolean).join(' · ') ||
+                          'ADMIN'}
                       </span>
                     </div>
                   </DropdownMenuLabel>
                 </DropdownMenuGroup>
                 <DropdownMenuSeparator />
                 <DropdownMenuGroup>
-                  <DropdownMenuItem
-                    render={
-                      <Link href='/account' aria-label='My profile' />
-                    }
-                  >
+                  <DropdownMenuItem render={<Link href='/account' aria-label='My profile' />}>
                     <CircleUserRound className='mr-2 size-4' strokeWidth={1.75} />
                     My profile
                   </DropdownMenuItem>
                   <DropdownMenuItem
-                    render={
-                      <Link href='/account#settings' aria-label='Account settings' />
-                    }
+                    render={<Link href='/account#settings' aria-label='Account settings' />}
                   >
                     <Settings2 className='mr-2 size-4' strokeWidth={1.75} />
                     Account settings
@@ -244,7 +246,7 @@ function isActivePath(pathname: string, url: string) {
 
 function NavMainItem({ item, pathname }: { item: NavItem; pathname: string }) {
   const { state, isMobile } = useSidebar();
-  const Icon = item.icon ? navigationIcons[item.icon] ?? Command : Command;
+  const Icon = item.icon ? (navigationIcons[item.icon] ?? Command) : Command;
   const children = item.items ?? [];
 
   if (children.length === 0) {

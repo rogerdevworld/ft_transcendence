@@ -1,11 +1,9 @@
 use axum::{
-    extract::{Path, Query, State},
     Json,
+    extract::{Path, Query, State},
 };
 use chrono::Utc;
-use sea_orm::{
-    ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set,
-};
+use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set};
 use serde::Deserialize;
 
 use crate::{
@@ -122,7 +120,6 @@ async fn build_ticket_response(
         messages: msgs.into_iter().map(to_message_response).collect(),
     })
 }
-
 
 // POST /api/tickets
 pub async fn create(
@@ -288,9 +285,7 @@ pub async fn send_message(
         {
             active.status = Set("IN_PROGRESS".to_string());
         }
-    } else if role == "USER"
-        && (current_status == "OPEN" || current_status == "BOT_ANSWERED")
-    {
+    } else if role == "USER" && (current_status == "OPEN" || current_status == "BOT_ANSWERED") {
         let bot_reply = crate::features::tickets::bot::resolve_first_line(
             &state.db,
             &ticket_subject,

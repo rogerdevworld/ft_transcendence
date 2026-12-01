@@ -19,11 +19,12 @@ type AccountProfile = {
 type AccountSection = 'profile' | 'settings';
 
 async function responseError(response: Response, fallback: string): Promise<Error> {
+  const fallbackWithStatus = `${fallback} (HTTP ${response.status})`;
   try {
     const body = (await response.json()) as { message?: string; error?: string };
-    return new Error(body.message || body.error || fallback);
+    return new Error(body.message || body.error || fallbackWithStatus);
   } catch {
-    return new Error(fallback);
+    return new Error(fallbackWithStatus);
   }
 }
 
@@ -158,7 +159,10 @@ export function AccountSettings() {
             Cargando tu cuenta…
           </p>
         ) : error && !profile ? (
-          <p role='alert' className='rounded-xl border border-red-400/30 bg-red-950/30 p-4 text-sm text-red-200'>
+          <p
+            role='alert'
+            className='rounded-xl border border-red-400/30 bg-red-950/30 p-4 text-sm text-red-200'
+          >
             {error}
           </p>
         ) : profile && activeSection === 'profile' ? (
@@ -237,10 +241,20 @@ export function AccountSettings() {
                     );
                   }}
                 />
-                {avatarFile && <span className='block text-xs text-white/55'>{avatarFile.name}</span>}
+                {avatarFile && (
+                  <span className='block text-xs text-white/55'>{avatarFile.name}</span>
+                )}
               </label>
-              {error && <p role='alert' className='text-sm text-red-300'>{error}</p>}
-              {notice && <p role='status' className='text-sm text-emerald-300'>{notice}</p>}
+              {error && (
+                <p role='alert' className='text-sm text-red-300'>
+                  {error}
+                </p>
+              )}
+              {notice && (
+                <p role='status' className='text-sm text-emerald-300'>
+                  {notice}
+                </p>
+              )}
               <Button
                 type='submit'
                 disabled={saving || Boolean(avatarFile && avatarFile.size > 10 * 1024 * 1024)}

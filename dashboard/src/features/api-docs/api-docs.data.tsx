@@ -517,7 +517,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       "Recibe un archivo multipart `file` (JPEG, PNG o WebP, máximo 10 MB) y devuelve su URL e integridad SHA-256. Requiere sesión.",
     authRequired: true,
     sampleResponse: {
-      image: { url: "/media/images/avatar.webp", width: 512, height: 512 },
+      image: { url: "/api/uploads/images/550e8400-e29b-41d4-a716-446655440000.webp", width: 512, height: 512 },
       size_bytes: 4096,
       sha256: "e3b0c44298fc1c149afbf4c8996fb924...",
     },

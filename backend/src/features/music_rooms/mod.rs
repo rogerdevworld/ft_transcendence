@@ -5,7 +5,7 @@ use redis::AsyncCommands;
 use serde::Serialize;
 use tokio::sync::broadcast;
 
-use crate::features::music_rooms::dto::{ QueuedTrack, NowPlaying};
+use crate::features::music_rooms::dto::{NowPlaying, QueuedTrack};
 use crate::features::webrtc_signaling::dto::SignalMessage;
 
 pub mod dto;
@@ -25,9 +25,13 @@ pub enum RoomWsEvent {
         queue: Vec<QueuedTrack>,
     },
     #[serde(rename = "member_joined")]
-    MemberJoined { room_id: i64 },
+    MemberJoined {
+        room_id: i64,
+    },
     #[serde(rename = "member_left")]
-    MemberLeft { room_id: i64 },
+    MemberLeft {
+        room_id: i64,
+    },
     #[serde(rename = "track_queued")]
     TrackQueued {
         room_id: i64,

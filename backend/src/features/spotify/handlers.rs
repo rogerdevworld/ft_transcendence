@@ -1,16 +1,14 @@
 use axum::{
+    Json,
     extract::{Path, State},
     http::StatusCode,
-    Json,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::{
     features::spotify::{
         client::{fetch_spotify_track, get_spotify_token},
-        dto::{
-            ImportSpotifyTrackRequest, ImportSpotifyTrackResponse, NormalizedSpotifyTrack,
-        },
+        dto::{ImportSpotifyTrackRequest, ImportSpotifyTrackResponse, NormalizedSpotifyTrack},
         repository::{upsert_rag_document, upsert_spotify_track},
     },
     state::AppState,

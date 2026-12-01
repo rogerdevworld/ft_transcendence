@@ -1,4 +1,4 @@
-use axum::{routing::get, Router};
+use axum::{Router, routing::get};
 
 use crate::{features::studio::handlers::list_releases, state::AppState};
 

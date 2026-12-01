@@ -1,22 +1,27 @@
 use axum::{
+    Json,
     extract::{Path, State},
     http::StatusCode,
-    Json,
 };
-use sea_orm::{ActiveModelTrait, ColumnTrait, DeleteResult, EntityTrait, QueryFilter, Set, TryIntoModel};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, DeleteResult, EntityTrait, QueryFilter, Set, TryIntoModel,
+};
 
 use crate::{
     entities::albums::Entity as Album,
     error::AppError,
     features::{
         catalog::dto::{
-            parse_images, serialize_images, MediaAssetDto, MediaKind, PublishStatus, SourceKind,
+            MediaAssetDto, MediaKind, PublishStatus, SourceKind, parse_images, serialize_images,
         },
         tracks::{
-            dto::{CreateTrackDto, LyricLine, TrackResponse, UpdateTrackDto, EnhanceTrackDto, EnhanceTrackResponse},
+            dto::{
+                CreateTrackDto, EnhanceTrackDto, EnhanceTrackResponse, LyricLine, TrackResponse,
+                UpdateTrackDto,
+            },
             model::{
-                self, calculate_total_chunks, normalize_media_kind, normalize_source_kind,
-                AssetActiveModel, Entity as Track, TrackAsset, DEFAULT_CHUNK_SIZE,
+                self, AssetActiveModel, DEFAULT_CHUNK_SIZE, Entity as Track, TrackAsset,
+                calculate_total_chunks, normalize_media_kind, normalize_source_kind,
             },
         },
     },
@@ -279,7 +284,9 @@ pub async fn update(
     if let Some(title) = payload.title {
         let trimmed = title.trim();
         if trimmed.is_empty() {
-            return Err(AppError::BadRequest("title no puede estar vacío".to_string()));
+            return Err(AppError::BadRequest(
+                "title no puede estar vacío".to_string(),
+            ));
         }
         active.title = Set(trimmed.to_string());
     }
@@ -287,7 +294,9 @@ pub async fn update(
     if let Some(artist) = payload.artist {
         let trimmed = artist.trim();
         if trimmed.is_empty() {
-            return Err(AppError::BadRequest("artist no puede estar vacío".to_string()));
+            return Err(AppError::BadRequest(
+                "artist no puede estar vacío".to_string(),
+            ));
         }
         active.artist = Set(trimmed.to_string());
     }
@@ -582,4 +591,3 @@ pub async fn moderate(
         admin_id: payload.admin_id,
     }))
 }
-

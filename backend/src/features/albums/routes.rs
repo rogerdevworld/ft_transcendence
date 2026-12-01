@@ -1,12 +1,10 @@
 use axum::{
-    routing::{delete, get, patch, post},
     Router,
+    routing::{delete, get, patch, post},
 };
 
 use crate::{
-    features::albums::handlers::{
-        create, delete_album, get_by_id, list, moderate, update,
-    },
+    features::albums::handlers::{create, delete_album, get_by_id, list, moderate, update},
     state::AppState,
 };
 

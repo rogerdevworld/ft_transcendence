@@ -16,10 +16,10 @@ use crate::{
         music_rooms::{
             self, RoomWsEvent,
             dto::{
-                CreateRoomDto, EnqueueTrackRequest, QueuedTrack, RoomResponse, UpdateRoomDto,
-                VoteResponse, VoteTrackRequest, NowPlaying 
+                CreateRoomDto, EnqueueTrackRequest, NowPlaying, QueuedTrack, RoomResponse,
+                UpdateRoomDto, VoteResponse, VoteTrackRequest,
             },
-            model::{self, normalize_visibility, normalize_vote_license, Entity as MusicRoom},
+            model::{self, Entity as MusicRoom, normalize_visibility, normalize_vote_license},
         },
         users::model::Entity as User,
         webrtc_signaling::dto::SignalMessage,
@@ -87,7 +87,6 @@ pub async fn get_by_id(
     Ok(Json(to_response(found)))
 }
 
-
 // PATCH /api/rooms/{id}
 pub async fn update(
     State(state): State<AppState>,
@@ -141,9 +140,10 @@ pub async fn enqueue_track_handler(
     State(mut state): State<AppState>,
     Json(body): Json<EnqueueTrackRequest>,
 ) -> Result<(StatusCode, Json<QueuedTrack>), (StatusCode, String)> {
-    let (was_added, votes) = music_rooms::enqueue_track_in_redis(&mut state.redis, room_id, body.track_id)
-        .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let (was_added, votes) =
+        music_rooms::enqueue_track_in_redis(&mut state.redis, room_id, body.track_id)
+            .await
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
 
     if was_added {
         state.ws_hub.publish(
@@ -233,7 +233,9 @@ async fn handle_socket(socket: WebSocket, room_id: i64, mut state: AppState) {
         }
     }
 
-    state.ws_hub.publish(room_id, RoomWsEvent::MemberJoined { room_id });
+    state
+        .ws_hub
+        .publish(room_id, RoomWsEvent::MemberJoined { room_id });
 
     let mut send_task = tokio::spawn(async move {
         while let Ok(msg) = rx.recv().await {
@@ -260,7 +262,9 @@ async fn handle_socket(socket: WebSocket, room_id: i64, mut state: AppState) {
         _ = (&mut recv_task) => send_task.abort(),
     }
 
-    state.ws_hub.publish(room_id, RoomWsEvent::MemberLeft { room_id });
+    state
+        .ws_hub
+        .publish(room_id, RoomWsEvent::MemberLeft { room_id });
 }
 
 // POST /api/rooms/{id}/next

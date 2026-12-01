@@ -35,8 +35,8 @@ impl Config {
         let redis_url = env::var("REDIS_URL")
             .map_err(|_| String::from("Not found environment variable: REDIS_URL"))?;
 
-        let ai_service_url = env::var("AI_SERVICE_URL")
-            .unwrap_or_else(|_| String::from("http://ai-service:8000"));
+        let ai_service_url =
+            env::var("AI_SERVICE_URL").unwrap_or_else(|_| String::from("http://ai-service:8000"));
 
         let spotify_client_id = env::var("SPOTIFY_CLIENT_ID")
             .map_err(|_| String::from("Not found environment variable: SPOTIFY_CLIENT_ID"))?;

@@ -1,5 +1,5 @@
 use axum::http::StatusCode;
-use sea_orm::{sea_query::OnConflict, DatabaseConnection, EntityTrait, Set};
+use sea_orm::{DatabaseConnection, EntityTrait, Set, sea_query::OnConflict};
 
 use crate::entities::{
     ai_rag_documents::{self, Entity as AiRagDocuments},

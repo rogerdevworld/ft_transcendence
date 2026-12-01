@@ -67,11 +67,12 @@ export function saveCurrentUser(user: AuthUser): void {
 }
 
 async function responseError(response: Response, fallback: string): Promise<Error> {
+  const fallbackWithStatus = `${fallback} (HTTP ${response.status})`;
   try {
     const body = (await response.json()) as { message?: string; error?: string };
-    return new Error(body.message || body.error || fallback);
+    return new Error(body.message || body.error || fallbackWithStatus);
   } catch {
-    return new Error(fallback);
+    return new Error(fallbackWithStatus);
   }
 }
 

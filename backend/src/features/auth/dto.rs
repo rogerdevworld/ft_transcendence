@@ -1,4 +1,4 @@
-use serde::{ Serialize, Deserialize };
+use serde::{Deserialize, Serialize};
 
 use crate::features::catalog::dto::UserRole;
 use crate::features::users::dto::UserResponse;

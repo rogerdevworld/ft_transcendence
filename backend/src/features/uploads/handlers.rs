@@ -1,7 +1,9 @@
 use axum::{
     Json,
-    extract::{Multipart, State},
+    body::Body,
+    extract::{Multipart, Path, State},
     http::StatusCode,
+    response::Response,
 };
 use sea_orm::{ActiveModelTrait, Set};
 use sha2::{Digest, Sha256};
@@ -32,7 +34,7 @@ fn uploads_root_dir() -> PathBuf {
 }
 
 fn public_media_base_url() -> String {
-    std::env::var("MEDIA_BASE_URL").unwrap_or_else(|_| "/media".to_string())
+    std::env::var("MEDIA_BASE_URL").unwrap_or_else(|_| "/api/uploads".to_string())
 }
 
 fn extension_for_image_mime(mime: &str) -> Result<&'static str, AppError> {
@@ -92,6 +94,39 @@ fn compute_sha256_hex(data: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(data);
     hex::encode(hasher.finalize())
+}
+
+pub async fn get_uploaded_image(Path(filename): Path<String>) -> Result<Response, AppError> {
+    let (image_id, extension) = filename
+        .rsplit_once('.')
+        .ok_or_else(|| AppError::NotFound("Imagen no encontrada".to_string()))?;
+    let image_id = Uuid::parse_str(image_id)
+        .map_err(|_| AppError::NotFound("Imagen no encontrada".to_string()))?;
+    let extension = extension.to_ascii_lowercase();
+    let mime_type = match extension.as_str() {
+        "jpg" => "image/jpeg",
+        "png" => "image/png",
+        "webp" => "image/webp",
+        _ => return Err(AppError::NotFound("Imagen no encontrada".to_string())),
+    };
+
+    let path = uploads_root_dir()
+        .join("images")
+        .join(format!("{image_id}.{extension}"));
+    let bytes = fs::read(&path).await.map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            AppError::NotFound("Imagen no encontrada".to_string())
+        } else {
+            AppError::Internal(format!("No se pudo leer la imagen: {error}"))
+        }
+    })?;
+
+    Response::builder()
+        .status(StatusCode::OK)
+        .header("Content-Type", mime_type)
+        .header("Cache-Control", "public, max-age=31536000, immutable")
+        .body(Body::from(bytes))
+        .map_err(|error| AppError::Internal(format!("No se pudo responder la imagen: {error}")))
 }
 
 fn build_video_chunks_with_hash(

@@ -1,4 +1,4 @@
-use axum::{extract::State, http::StatusCode, Json};
+use axum::{Json, extract::State, http::StatusCode};
 use serde_json::Value;
 
 // Ajusta esta importación a la ruta real de tu extractor CurrentUser:

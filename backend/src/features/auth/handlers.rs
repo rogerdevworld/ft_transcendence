@@ -1,8 +1,8 @@
 use axum::{
-    extract::{Query, State},
-    http::{ StatusCode, HeaderMap },
-    response::Redirect,
     Json,
+    extract::{Query, State},
+    http::{HeaderMap, StatusCode},
+    response::Redirect,
 };
 use rand::Rng;
 use redis::AsyncCommands;
@@ -13,13 +13,16 @@ use uuid::Uuid;
 use crate::{
     error::AppError,
     features::{
-        catalog::{
-            authz::{session_redis_key, SessionData},
-            dto::UserRole,
-        },
         auth::{
-            dto::{AuthTokenResponse, LoginChallengeResponse, LoginDto, Verify2FaDto, OAuthCallbackQuery},
-            oauth::{ find_or_link_oauth_user, OAuthProvider}
+            dto::{
+                AuthTokenResponse, LoginChallengeResponse, LoginDto, OAuthCallbackQuery,
+                Verify2FaDto,
+            },
+            oauth::{OAuthProvider, find_or_link_oauth_user},
+        },
+        catalog::{
+            authz::{SessionData, session_redis_key},
+            dto::UserRole,
         },
         users::{
             dto::UserResponse,
@@ -143,10 +146,7 @@ pub async fn verify_2fa(
         challenge.attempts += 1;
         let updated = serde_json::to_string(&challenge)
             .map_err(|e| AppError::Internal(format!("Error serializando 2FA: {}", e)))?;
-        let _: () = conn
-            .set_ex(&key, updated, OTP_TTL_SECS)
-            .await
-            .unwrap_or(());
+        let _: () = conn.set_ex(&key, updated, OTP_TTL_SECS).await.unwrap_or(());
         return Err(AppError::Unauthorized);
     }
 
@@ -288,7 +288,11 @@ pub async fn google_login(State(state): State<AppState>) -> Result<Redirect, App
     let oauth_state = Uuid::new_v4().to_string();
     let mut conn = state.redis.clone();
     let _: () = conn
-        .set_ex(oauth_state_key("google", &oauth_state), "1", OAUTH_STATE_TTL_SECS)
+        .set_ex(
+            oauth_state_key("google", &oauth_state),
+            "1",
+            OAUTH_STATE_TTL_SECS,
+        )
         .await
         .map_err(|e| AppError::Internal(format!("Error guardando state OAuth: {}", e)))?;
 
@@ -385,7 +389,11 @@ pub async fn ft_login(State(state): State<AppState>) -> Result<Redirect, AppErro
     let oauth_state = Uuid::new_v4().to_string();
     let mut conn = state.redis.clone();
     let _: () = conn
-        .set_ex(oauth_state_key("42", &oauth_state), "1", OAUTH_STATE_TTL_SECS)
+        .set_ex(
+            oauth_state_key("42", &oauth_state),
+            "1",
+            OAUTH_STATE_TTL_SECS,
+        )
         .await
         .map_err(|e| AppError::Internal(format!("Error guardando state OAuth 42: {}", e)))?;
 
@@ -483,13 +491,12 @@ pub struct LogoutResponse {
 }
 
 fn extract_bearer_token(headers: &HeaderMap) -> Option<&str> {
-    let raw = headers.get(axum::http::header::AUTHORIZATION)?.to_str().ok()?;
+    let raw = headers
+        .get(axum::http::header::AUTHORIZATION)?
+        .to_str()
+        .ok()?;
     let token = raw.strip_prefix("Bearer ")?.trim();
-    if token.is_empty() {
-        None
-    } else {
-        Some(token)
-    }
+    if token.is_empty() { None } else { Some(token) }
 }
 
 // POST /api/auth/logout -> Invalida la sesión actual en Redis

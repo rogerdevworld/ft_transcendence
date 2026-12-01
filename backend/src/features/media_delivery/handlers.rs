@@ -1,7 +1,7 @@
 use axum::{
     body::Body,
     extract::{Path, State},
-    http::{header, HeaderMap, HeaderValue, StatusCode},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
@@ -18,11 +18,7 @@ use crate::{
     state::AppState,
 };
 
-async fn read_file_slice(
-    file_path: &str,
-    start: u64,
-    length: usize,
-) -> Result<Vec<u8>, AppError> {
+async fn read_file_slice(file_path: &str, start: u64, length: usize) -> Result<Vec<u8>, AppError> {
     let mut file = File::open(file_path)
         .await
         .map_err(|_| AppError::NotFound("Archivo no encontrado en disco".to_string()))?;
@@ -95,10 +91,8 @@ pub async fn get_chunk(
         HeaderValue::from_str(&asset.mime_type)
             .unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream")),
     );
-    res.headers_mut().insert(
-        header::ACCEPT_RANGES,
-        HeaderValue::from_static("bytes"),
-    );
+    res.headers_mut()
+        .insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
     res.headers_mut().insert(
         header::HeaderName::from_static("x-chunk-index"),
         HeaderValue::from_str(&index.to_string()).unwrap(),

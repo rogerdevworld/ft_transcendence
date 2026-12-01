@@ -77,14 +77,21 @@ pub async fn resolve_first_line(
         "Para fallos de reproducción o cortes: prueba recargar la pista, comprobar tu conexión y revisar si el asset/archivo está disponible. Si el corte pasa en un segundo concreto o en un navegador específico, dínoslo y si quieres escribe \"admin\" para escalarlo."
     } else if text.contains("letra") || text.contains("lyrics") || text.contains("sincron") {
         "Las letras sincronizadas se ordenan por milisegundos (time_ms). Si notas un desfase o falta alguna línea, indícanos el ID de la pista y qué estrofa falla."
-    } else if text.contains("portada") || text.contains("imagen") || text.contains("album") || text.contains("álbum") {
+    } else if text.contains("portada")
+        || text.contains("imagen")
+        || text.contains("album")
+        || text.contains("álbum")
+    {
         "Si el problema es de portada o de tracks vinculados a un álbum, revisa que el álbum y las pistas estén en el estado correcto. Si necesitas un ajuste manual, escribe \"admin\" para que lo revise un administrador."
     } else {
         "He registrado tu consulta en el chat del ticket. Cuéntame un poco más de detalle (qué estabas haciendo y qué esperabas que pasara); si prefieres atención humana directa, escribe \"admin\"."
     };
 
     BotReply {
-        body: format!("Hola, soy el asistente del soporte.{} {}", contexto, solucion),
+        body: format!(
+            "Hola, soy el asistente del soporte.{} {}",
+            contexto, solucion
+        ),
         next_status: "BOT_ANSWERED",
     }
 }

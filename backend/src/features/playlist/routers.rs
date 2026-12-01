@@ -1,6 +1,6 @@
 use axum::{
-    routing::{get, patch},
     Router,
+    routing::{get, patch},
 };
 
 use crate::{

@@ -1,4 +1,4 @@
-use axum::{routing::get, Router};
+use axum::{Router, routing::get};
 
 use crate::{
     features::media_delivery::handlers::{get_chunk, stream_range},

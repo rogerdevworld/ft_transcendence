@@ -1,11 +1,11 @@
 use axum::{
-    routing::{delete, get, patch, post},
     Router,
+    routing::{delete, get, patch, post},
 };
 
 use crate::{
     features::tracks::handlers::{
-        create, delete as delete_track, enhance, get_by_id, list, update, moderate
+        create, delete as delete_track, enhance, get_by_id, list, moderate, update,
     },
     state::AppState,
 };

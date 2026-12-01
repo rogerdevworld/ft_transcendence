@@ -1,6 +1,6 @@
 use axum::{
-    routing::{delete, get, patch, post},
     Router,
+    routing::{delete, get, patch, post},
 };
 
 use crate::{
@@ -15,7 +15,10 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/admin/stats", get(get_stats))
         .route("/admin/users", get(list_users))
-        .route("/admin/users/{id}", get(get_user).patch(update_user).delete(delete_user))
+        .route(
+            "/admin/users/{id}",
+            get(get_user).patch(update_user).delete(delete_user),
+        )
         .route(
             "/admin/users/{id}/revoke-sessions",
             post(revoke_user_sessions),

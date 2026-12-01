@@ -1,5 +1,5 @@
 // backend/src/routes/health.rs
-use axum::{extract::State, routing::get, Json, Router};
+use axum::{Json, Router, extract::State, routing::get};
 use serde::Serialize;
 
 use crate::{error::AppError, state::AppState};

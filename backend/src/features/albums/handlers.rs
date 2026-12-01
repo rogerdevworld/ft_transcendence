@@ -1,7 +1,7 @@
 use axum::{
+    Json,
     extract::{Path, State},
     http::StatusCode,
-    Json,
 };
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
 
@@ -15,8 +15,8 @@ use crate::{
     features::{
         albums::dto::{AlbumResponse, CreateAlbumDto, ModerateAlbumDto, UpdateAlbumDto},
         catalog::dto::{
-            parse_images, serialize_images, ImageObject, MediaAssetDto, MediaKind, PublishStatus,
-            SourceKind,
+            ImageObject, MediaAssetDto, MediaKind, PublishStatus, SourceKind, parse_images,
+            serialize_images,
         },
         tracks::dto::TrackResponse,
     },
@@ -225,7 +225,9 @@ pub async fn update(
     if let Some(title) = payload.title {
         let trimmed = title.trim();
         if trimmed.is_empty() {
-            return Err(AppError::BadRequest("title no puede estar vacío".to_string()));
+            return Err(AppError::BadRequest(
+                "title no puede estar vacío".to_string(),
+            ));
         }
         active.title = Set(trimmed.to_string());
     }
@@ -233,7 +235,9 @@ pub async fn update(
     if let Some(artist) = payload.artist {
         let trimmed = artist.trim();
         if trimmed.is_empty() {
-            return Err(AppError::BadRequest("artist no puede estar vacío".to_string()));
+            return Err(AppError::BadRequest(
+                "artist no puede estar vacío".to_string(),
+            ));
         }
         active.artist = Set(trimmed.to_string());
     }

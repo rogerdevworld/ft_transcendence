@@ -1,5 +1,5 @@
 use axum::http::StatusCode;
-use base64::{engine::general_purpose::STANDARD, Engine as _};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use redis::{AsyncCommands, aio::ConnectionManager};
 use serde::Deserialize;
 
@@ -63,13 +63,13 @@ pub async fn get_spotify_token(
     let resp = http
         .post("https://accounts.spotify.com/api/token")
         .header("Authorization", format!("Basic {}", basic));
-        let resp = http
-            .post("https://accounts.spotify.com/api/token")
-            .header("Authorization", format!("Basic {}", basic))
-            .header("Content-Type", "application/x-www-form-urlencoded")
-            .body("grant_type=client_credentials")
-            .send()
-            .await
+    let resp = http
+        .post("https://accounts.spotify.com/api/token")
+        .header("Authorization", format!("Basic {}", basic))
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .body("grant_type=client_credentials")
+        .send()
+        .await
         .map_err(|e| {
             (
                 StatusCode::BAD_GATEWAY,

@@ -1,7 +1,7 @@
 use axum::{
+    Json,
     extract::{Path, State},
     http::StatusCode,
-    Json,
 };
 use sea_orm::{ActiveModelTrait, EntityTrait, PaginatorTrait, Set};
 
@@ -219,7 +219,9 @@ pub async fn update_track(
     if let Some(title) = payload.title {
         let trimmed = title.trim();
         if trimmed.is_empty() {
-            return Err(AppError::BadRequest("title no puede estar vacío".to_string()));
+            return Err(AppError::BadRequest(
+                "title no puede estar vacío".to_string(),
+            ));
         }
         active.title = Set(trimmed.to_string());
     }
@@ -227,7 +229,9 @@ pub async fn update_track(
     if let Some(artist) = payload.artist {
         let trimmed = artist.trim();
         if trimmed.is_empty() {
-            return Err(AppError::BadRequest("artist no puede estar vacío".to_string()));
+            return Err(AppError::BadRequest(
+                "artist no puede estar vacío".to_string(),
+            ));
         }
         active.artist = Set(trimmed.to_string());
     }

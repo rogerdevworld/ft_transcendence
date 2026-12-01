@@ -1,10 +1,10 @@
 use axum::{
+    Json,
     extract::{
-        ws::{Message, WebSocket},
         Path, Query, State, WebSocketUpgrade,
+        ws::{Message, WebSocket},
     },
     response::IntoResponse,
-    Json,
 };
 use chrono::Utc;
 use sea_orm::{
@@ -96,7 +96,10 @@ pub async fn send_message(
     let resp = to_dm_response(inserted);
 
     if let Ok(encoded) = serde_json::to_string(&resp) {
-        state.dm_hub.emit_to_user(receiver_id, encoded.clone()).await;
+        state
+            .dm_hub
+            .emit_to_user(receiver_id, encoded.clone())
+            .await;
         state.dm_hub.emit_to_user(payload.sender_id, encoded).await;
     }
 

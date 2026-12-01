@@ -1,7 +1,7 @@
 use axum::{
+    Json,
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
-    Json,
 };
 use chrono::Utc;
 use redis::AsyncCommands;
@@ -13,7 +13,7 @@ use crate::{
     entities::{playlist, playlist_track, track},
     error::AppError,
     features::{
-        catalog::authz::{session_redis_key, SessionData},
+        catalog::authz::{SessionData, session_redis_key},
         playlist::dto::{
             CreatePlaylistDto, PlaylistResponse, PlaylistTrackItem, UpdatePlaylistDto,
         },
@@ -22,13 +22,12 @@ use crate::{
 };
 
 fn extract_bearer_token(headers: &HeaderMap) -> Option<&str> {
-    let raw = headers.get(axum::http::header::AUTHORIZATION)?.to_str().ok()?;
+    let raw = headers
+        .get(axum::http::header::AUTHORIZATION)?
+        .to_str()
+        .ok()?;
     let token = raw.strip_prefix("Bearer ")?.trim();
-    if token.is_empty() {
-        None
-    } else {
-        Some(token)
-    }
+    if token.is_empty() { None } else { Some(token) }
 }
 
 async fn get_session_from_headers(

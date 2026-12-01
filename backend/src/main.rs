@@ -2,19 +2,19 @@
 mod config;
 mod entities;
 mod error;
+mod features;
 mod routes;
 mod state;
-mod features;
 
+use crate::features::auth;
+use crate::features::ia;
+use crate::features::webrtc_signaling;
 use axum::Router;
 use migration::Migrator;
-use sea_orm_migration::prelude::MigratorTrait;
 use sea_orm::Database;
+use sea_orm_migration::prelude::MigratorTrait;
 use tokio::net::TcpListener;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
-use crate::features::auth;
-use crate::features::webrtc_signaling;
-use crate::features::ia;
 
 use crate::features::music_rooms::handlers::create;
 use crate::{config::Config, state::AppState};
@@ -62,8 +62,8 @@ async fn main() {
         .await
         .expect("Error ejecutando migraciones");
 
-    let redis_client = redis::Client::open(config.redis_url.as_str())
-        .expect("URL de Redis inválida");
+    let redis_client =
+        redis::Client::open(config.redis_url.as_str()).expect("URL de Redis inválida");
 
     let redis_conn = redis::aio::ConnectionManager::new(redis_client)
         .await
@@ -79,15 +79,14 @@ async fn main() {
         .merge(crate::features::music_rooms::routes::routes())
         .merge(crate::features::media_delivery::routes::routes())
         .merge(crate::features::tracks::routes::routes())
+        .merge(crate::features::uploads::routes::routes())
+        .merge(crate::features::studio::routes::routes())
         .merge(crate::features::admin::routes::routes())
         .merge(crate::features::webrtc_signaling::routes::routes())
         .nest("/ai", crate::features::ia::ai_routes())
         .merge(auth::routes::routes());
 
-
-    let app = Router::new()
-        .nest("/api", api_routes)
-        .with_state(state);
+    let app = Router::new().nest("/api", api_routes).with_state(state);
 
     let listener = match TcpListener::bind(&addr).await {
         Ok(l) => l,
