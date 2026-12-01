@@ -34,6 +34,19 @@ export interface StudioAlbum {
   tracks: StudioRelease[];
 }
 
+export interface UserPlaylist {
+  id: number;
+  user_id: number;
+  title: string;
+  description: string | null;
+  is_public: boolean;
+  tracks: { track_id: number; position: number }[];
+}
+
+export interface CatalogTrack extends StudioRelease {
+  lyrics: { time_ms: number; end_ms: number | null; text: string }[];
+}
+
 export interface CreateAlbumPayload {
   title: string;
   artist: string;
@@ -264,6 +277,19 @@ export async function uploadCreatorMedia(payload: {
 export async function fetchStudioReleases(): Promise<StudioRelease[]> {
   const response = await authenticatedFetch("/api/me/studio/releases");
   return (await response.json()) as StudioRelease[];
+}
+
+export async function fetchMyPlaylists(): Promise<UserPlaylist[]> {
+  const response = await authenticatedFetch("/api/playlists");
+  return (await response.json()) as UserPlaylist[];
+}
+
+export async function fetchCatalogTracks(): Promise<CatalogTrack[]> {
+  const response = await fetch("/api/tracks");
+  if (!response.ok) {
+    throw await responseError(response, "No se pudieron cargar las pistas.");
+  }
+  return (await response.json()) as CatalogTrack[];
 }
 
 export async function fetchAlbums(): Promise<StudioAlbum[]> {

@@ -33,8 +33,14 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "Ha ocurrido un error inesperado.";
 }
 
-export function UserProfile({ onClose }: { onClose: () => void }) {
-  const [activeSection, setActiveSection] = useState<ProfileSection>("profile");
+export function UserProfile({
+  onClose,
+  initialSection = "profile",
+}: {
+  onClose: () => void;
+  initialSection?: ProfileSection;
+}) {
+  const [activeSection, setActiveSection] = useState<ProfileSection>(initialSection);
   const [profile, setProfile] = useState<AuthUser | null>(null);
   const [displayName, setDisplayName] = useState("");
   const [country, setCountry] = useState("");
@@ -66,6 +72,15 @@ export function UserProfile({ onClose }: { onClose: () => void }) {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (profileLoading) return;
+    setActiveSection(
+      initialSection === "creator" && !isCreatorRole(profile?.role)
+        ? "profile"
+        : initialSection,
+    );
+  }, [initialSection, profile?.role, profileLoading]);
 
   async function saveProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

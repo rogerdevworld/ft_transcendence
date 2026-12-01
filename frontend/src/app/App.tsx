@@ -1,10 +1,11 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Bell,
   BookOpen,
   ChevronLeft,
   ChevronRight,
   Clapperboard,
+  Disc3,
   Headphones,
   Heart,
   Home,
@@ -28,6 +29,7 @@ import {
   Sparkles,
   Sun,
   Tv2,
+  UsersRound,
   Volume2,
   VolumeX,
   X,
@@ -36,6 +38,18 @@ import { ImageWithFallback } from "@/app/components/figma/ImageWithFallback";
 import { AccountMenu } from "@/app/components/account-menu";
 import { UserProfile } from "@/app/components/user-profile";
 import { startThemeTransition } from "@/lib/theme-transition";
+import {
+  fetchAlbums,
+  fetchCatalogTracks,
+  fetchMyPlaylists,
+  fetchStudioReleases,
+  getCurrentUser,
+  type AuthUser,
+  type CatalogTrack,
+  type StudioAlbum,
+  type StudioRelease,
+  type UserPlaylist,
+} from "@/lib/auth-api";
 
 type MediaItem = {
   title: string;
@@ -43,6 +57,8 @@ type MediaItem = {
   type: "Music" | "Movie" | "Series" | "Podcast" | "Audiobook" | "Live";
   image: string;
   meta: string;
+  status?: string;
+  trackId?: number;
 };
 
 const items: MediaItem[] = [
@@ -254,9 +270,42 @@ export default function App() {
   const [selected, setSelected] = useState<MediaItem>(items[0]);
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
+  const [volume, setVolume] = useState(0.8);
+  const [playbackRate, setPlaybackRate] = useState(1);
+  const [audioSettingsOpen, setAudioSettingsOpen] = useState(false);
+  const [audioError, setAudioError] = useState<string | null>(null);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [audioDuration, setAudioDuration] = useState(0);
   const [liked, setLiked] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(true);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [profileInitialSection, setProfileInitialSection] = useState<"profile" | "creator">("profile");
+  const audioRef = useRef<HTMLAudioElement>(null);
+  const audioSource = selected.trackId ? `/api/tracks/${selected.trackId}/stream` : null;
+
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+
+    audio.volume = volume;
+    audio.muted = muted;
+    audio.playbackRate = playbackRate;
+
+    if (!audioSource) {
+      audio.pause();
+      audio.removeAttribute("src");
+      audio.load();
+      setCurrentTime(0);
+      setAudioDuration(0);
+      return;
+    }
+
+    if (audio.getAttribute("src") !== audioSource) {
+      audio.src = audioSource;
+      audio.load();
+    }
+  }, [audioSource, muted, playbackRate, volume]);
 
   const visibleItems = useMemo(() => {
     return items.filter((item) => {
@@ -296,6 +345,7 @@ export default function App() {
   const ActiveFilterIcon = activeFilterOption.icon;
 
   const selectFilter = (filter: string) => {
+    setLibraryOpen(false);
     setActiveFilter(filter);
     if (filter === "All" || matchesFilter(selected, filter)) return;
 
@@ -315,10 +365,77 @@ export default function App() {
   };
 
   const chooseItem = (item: MediaItem) => {
+    setLibraryOpen(false);
     setSelected(item);
     setDetailsOpen(true);
-    setPlaying(true);
+    setCurrentTime(0);
+    setAudioDuration(0);
     setLiked(false);
+    setAudioError(null);
+
+    if (!item.trackId) {
+      setPlaying(true);
+      return;
+    }
+
+    const audio = audioRef.current;
+    if (!audio) {
+      setAudioError("El reproductor de audio no está disponible.");
+      setPlaying(false);
+      return;
+    }
+
+    audio.pause();
+    audio.src = `/api/tracks/${item.trackId}/stream`;
+    audio.volume = volume;
+    audio.muted = muted;
+    audio.playbackRate = playbackRate;
+    audio.load();
+    void audio.play().then(
+      () => {
+        setPlaying(true);
+        setAudioError(null);
+      },
+      () => {
+        setPlaying(false);
+        setAudioError("No se pudo reproducir este archivo de audio.");
+      },
+    );
+  };
+
+  const togglePlayback = () => {
+    if (!audioSource) {
+      setPlaying((current) => !current);
+      return;
+    }
+
+    const audio = audioRef.current;
+    if (!audio) {
+      setAudioError("El reproductor de audio no está disponible.");
+      return;
+    }
+
+    if (!audio.paused) {
+      audio.pause();
+      setPlaying(false);
+      return;
+    }
+
+    void audio.play().then(
+      () => {
+        setPlaying(true);
+        setAudioError(null);
+      },
+      () => {
+        setPlaying(false);
+        setAudioError("No se pudo reproducir este archivo de audio.");
+      },
+    );
+  };
+  const openProfile = (section: "profile" | "creator") => {
+    setLibraryOpen(false);
+    setProfileInitialSection(section);
+    setProfileOpen(true);
   };
 
   return (
@@ -370,7 +487,7 @@ export default function App() {
             </div>
             <AccountMenu
               onOpenProfile={() => {
-                setProfileOpen(true);
+                openProfile("profile");
               }}
             />
           </div>
@@ -381,7 +498,7 @@ export default function App() {
             className="flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto [scrollbar-width:none]"
             aria-label="Primary"
           >
-            <IconButton label="Home" active={activeFilter === "All"} onClick={() => selectFilter("All")}><Home size={20} /></IconButton>
+            <IconButton label="Home" active={activeFilter === "All" && !libraryOpen} onClick={() => selectFilter("All")}><Home size={20} /></IconButton>
             {categoryCards.filter(({ label }) => label !== "More").map(({ label, icon: CategoryIcon }) => {
               const selectedCategory =
                 activeFilter === label ||
@@ -400,14 +517,31 @@ export default function App() {
                 </IconButton>
               );
             })}
-            <IconButton label="Library"><Library size={20} /></IconButton>
+            <IconButton
+              label="Library"
+              active={libraryOpen}
+              onClick={() => {
+                setProfileOpen(false);
+                setLibraryOpen(true);
+              }}
+            >
+              <Library size={20} />
+            </IconButton>
             <IconButton label="Discover" onClick={() => selectFilter("All")}>
               <Sparkles size={20} />
             </IconButton>
           </nav>
           <div className="my-3 h-px w-8 shrink-0 bg-border" />
-          <IconButton label="Audio settings"><SlidersHorizontal size={20} /></IconButton>
-          <IconButton label="Add content"><Plus size={20} /></IconButton>
+          <IconButton
+            label="Audio settings"
+            active={audioSettingsOpen}
+            onClick={() => setAudioSettingsOpen(true)}
+          >
+            <SlidersHorizontal size={20} />
+          </IconButton>
+          <IconButton label="Add content" onClick={() => openProfile("creator")}>
+            <Plus size={20} />
+          </IconButton>
         </aside>
 
         <main
@@ -417,7 +551,12 @@ export default function App() {
         >
           <div className="mx-auto max-w-[1500px] px-4 pb-14 pt-5 md:px-7">
             {profileOpen ? (
-              <UserProfile onClose={() => setProfileOpen(false)} />
+              <UserProfile
+                initialSection={profileInitialSection}
+                onClose={() => setProfileOpen(false)}
+              />
+            ) : libraryOpen ? (
+              <LibraryPage examples={items} onChoose={chooseItem} />
             ) : (
               <>
             <div className="mb-7 flex items-center gap-2 overflow-x-auto pb-1 [scrollbar-width:none]">
@@ -453,7 +592,7 @@ export default function App() {
                   <p className="mt-4 text-sm text-white/70">{selected.creator} · {selected.meta}</p>
                   <div className="mt-6 flex items-center gap-3">
                     <button
-                      onClick={() => setPlaying(!playing)}
+                      onClick={togglePlayback}
                       className="flex h-11 items-center gap-2 rounded-full bg-white px-5 text-sm font-semibold text-black transition hover:bg-white/80"
                     >
                       {playing ? <Pause size={17} fill="currentColor" /> : <Play size={17} fill="currentColor" />}
@@ -589,7 +728,7 @@ export default function App() {
             <div className="flex items-center gap-2">
               <IconButton label="Previous"><SkipBack size={17} fill="currentColor" /></IconButton>
               <button
-                onClick={() => setPlaying(!playing)}
+                onClick={togglePlayback}
                 aria-label={playing ? "Pause" : "Play"}
                 className="grid size-10 place-items-center rounded-full bg-foreground text-background transition hover:scale-105"
               >
@@ -598,9 +737,26 @@ export default function App() {
               <IconButton label="Next"><SkipForward size={17} fill="currentColor" /></IconButton>
             </div>
             <div className="flex w-full max-w-[520px] items-center gap-3 font-[DM_Mono] text-[9px] text-muted-foreground">
-              <span>18:24</span>
-              <div className="h-px flex-1 bg-border"><div className="h-px w-[38%] bg-foreground" /></div>
-              <span>{selected.meta}</span>
+              <span>{audioSource ? formatClock(currentTime) : "18:24"}</span>
+              {audioSource ? (
+                <input
+                  type="range"
+                  aria-label="Posición de reproducción"
+                  min={0}
+                  max={audioDuration || 1}
+                  value={Math.min(currentTime, audioDuration || 0)}
+                  disabled={!audioDuration}
+                  onChange={(event) => {
+                    const time = Number(event.currentTarget.value);
+                    if (audioRef.current) audioRef.current.currentTime = time;
+                    setCurrentTime(time);
+                  }}
+                  className="h-1 min-w-0 flex-1 cursor-pointer accent-foreground disabled:cursor-not-allowed"
+                />
+              ) : (
+                <div className="h-px flex-1 bg-border"><div className="h-px w-[38%] bg-foreground" /></div>
+              )}
+              <span>{audioSource && audioDuration ? formatClock(audioDuration) : selected.meta}</span>
             </div>
           </div>
 
@@ -612,7 +768,7 @@ export default function App() {
             </IconButton>
             <div className="hidden sm:flex"><IconButton label="Full screen"><Maximize2 size={17} /></IconButton></div>
             <button
-              onClick={() => setPlaying(!playing)}
+              onClick={togglePlayback}
               className="ml-1 grid size-10 place-items-center rounded-full bg-foreground text-background md:hidden"
               aria-label={playing ? "Pause" : "Play"}
             >
@@ -620,9 +776,500 @@ export default function App() {
             </button>
           </div>
         </footer>
+
+        <audio
+          ref={audioRef}
+          preload="metadata"
+          className="hidden"
+          onLoadedMetadata={(event) => setAudioDuration(event.currentTarget.duration || 0)}
+          onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)}
+          onPlay={() => setPlaying(true)}
+          onEnded={() => setPlaying(false)}
+          onError={() => {
+            if (selected.trackId) {
+              setPlaying(false);
+              setAudioError("No se pudo cargar el archivo de audio subido.");
+            }
+          }}
+        />
+
+        {audioError && (
+          <p
+            role="alert"
+            className="fixed bottom-[94px] left-4 z-50 rounded-lg border border-red-500/30 bg-background px-4 py-2 text-sm text-red-500 shadow-lg"
+          >
+            {audioError}
+          </p>
+        )}
+
+        {audioSettingsOpen && (
+          <div
+            className="fixed inset-0 z-[60] grid place-items-center bg-black/50 p-4"
+            onClick={() => setAudioSettingsOpen(false)}
+          >
+            <section
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="audio-settings-title"
+              className="w-full max-w-md space-y-6 rounded-xl border border-border bg-background p-6 text-foreground shadow-2xl"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <p className="font-[DM_Mono] text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
+                    Reproducción
+                  </p>
+                  <h2 id="audio-settings-title" className="mt-2 text-2xl font-semibold">
+                    Ajustes de audio
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Cerrar ajustes de audio"
+                  onClick={() => setAudioSettingsOpen(false)}
+                  className="grid size-9 place-items-center rounded-full text-muted-foreground transition hover:bg-secondary hover:text-foreground"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-4">
+                  <label htmlFor="audio-volume" className="text-sm font-medium">Volumen</label>
+                  <span className="font-[DM_Mono] text-xs text-muted-foreground">
+                    {muted ? "Silenciado" : `${Math.round(volume * 100)}%`}
+                  </span>
+                </div>
+                <input
+                  id="audio-volume"
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  value={volume}
+                  onChange={(event) => {
+                    const nextVolume = Number(event.currentTarget.value);
+                    setVolume(nextVolume);
+                    if (nextVolume > 0) setMuted(false);
+                  }}
+                  className="h-1 w-full cursor-pointer accent-foreground"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <label htmlFor="audio-playback-rate" className="text-sm font-medium">
+                  Velocidad de reproducción
+                </label>
+                <select
+                  id="audio-playback-rate"
+                  value={playbackRate}
+                  onChange={(event) => setPlaybackRate(Number(event.currentTarget.value))}
+                  className="h-10 w-full rounded-md border border-border bg-card px-3 text-sm"
+                >
+                  <option value={0.75}>0.75×</option>
+                  <option value={1}>Normal</option>
+                  <option value={1.25}>1.25×</option>
+                  <option value={1.5}>1.5×</option>
+                  <option value={2}>2×</option>
+                </select>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setMuted((current) => !current)}
+                className="w-full rounded-lg border border-border px-4 py-2.5 text-sm font-medium transition hover:bg-secondary"
+              >
+                {muted ? "Activar sonido" : "Silenciar"}
+              </button>
+              <p className="text-xs text-muted-foreground">
+                Estos ajustes se aplican al audio subido que reproduzcas en esta página.
+              </p>
+            </section>
+          </div>
+        )}
       </div>
     </div>
   );
+}
+
+function LibraryPage({
+  examples,
+  onChoose,
+}: {
+  examples: MediaItem[];
+  onChoose: (item: MediaItem) => void;
+}) {
+  const [user, setUser] = useState<AuthUser | null>(() => getCurrentUser());
+  const [playlists, setPlaylists] = useState<UserPlaylist[]>([]);
+  const [albums, setAlbums] = useState<StudioAlbum[]>([]);
+  const [releases, setReleases] = useState<StudioRelease[]>([]);
+  const [tracks, setTracks] = useState<CatalogTrack[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const syncUser = () => setUser(getCurrentUser());
+    window.addEventListener("auth-session-changed", syncUser);
+    window.addEventListener("storage", syncUser);
+    return () => {
+      window.removeEventListener("auth-session-changed", syncUser);
+      window.removeEventListener("storage", syncUser);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!user) {
+      setPlaylists([]);
+      setAlbums([]);
+      setReleases([]);
+      setTracks([]);
+      setError(null);
+      setLoading(false);
+      return;
+    }
+
+    let active = true;
+    const canListReleases = ["ARTIST", "CREATOR", "ADMIN"].includes(
+      user.role?.toUpperCase() ?? "",
+    );
+
+    async function loadPersonalContent() {
+      setLoading(true);
+      setError(null);
+      const [playlistResult, albumResult, releaseResult] = await Promise.allSettled([
+        fetchMyPlaylists(),
+        fetchAlbums(),
+        canListReleases ? fetchStudioReleases() : Promise.resolve([]),
+      ] as const);
+
+      if (!active) return;
+
+      const errors: string[] = [];
+      let ownedPlaylists: UserPlaylist[] = [];
+      if (playlistResult.status === "fulfilled") {
+        ownedPlaylists = playlistResult.value.filter(
+          (playlist) => playlist.user_id === Number(user.id),
+        );
+        setPlaylists(ownedPlaylists);
+      } else {
+        setPlaylists([]);
+        errors.push(errorMessage(playlistResult.reason));
+      }
+
+      if (albumResult.status === "fulfilled") {
+        setAlbums(
+          albumResult.value.filter((album) => album.owner_id === Number(user.id)),
+        );
+      } else {
+        setAlbums([]);
+        errors.push(errorMessage(albumResult.reason));
+      }
+
+      if (releaseResult.status === "fulfilled") {
+        setReleases(releaseResult.value);
+      } else {
+        setReleases([]);
+        errors.push(errorMessage(releaseResult.reason));
+      }
+
+      const trackIds = new Set(
+        ownedPlaylists.flatMap((playlist) => playlist.tracks.map((track) => track.track_id)),
+      );
+      if (trackIds.size) {
+        try {
+          const catalogTracks = await fetchCatalogTracks();
+          if (!active) return;
+          setTracks(catalogTracks.filter((track) => trackIds.has(track.id)));
+        } catch (trackError) {
+          if (!active) return;
+          setTracks([]);
+          errors.push(errorMessage(trackError));
+        }
+      } else {
+        setTracks([]);
+      }
+
+      if (active) {
+        setError(errors.length ? errors.join(" ") : null);
+        setLoading(false);
+      }
+    }
+
+    void loadPersonalContent();
+    return () => {
+      active = false;
+    };
+  }, [user?.id, user?.role]);
+
+  const tracksById = useMemo(
+    () => new Map(tracks.map((track) => [track.id, track])),
+    [tracks],
+  );
+  const releaseItems = releases.map((release) => ({
+    ...studioReleaseToMediaItem(release),
+  }));
+  const exampleCreators = [...new Set(examples.map((item) => item.creator))].slice(0, 4);
+
+  return (
+    <div className="space-y-12">
+      <header className="border-b border-border pb-6">
+        <p className="font-[DM_Mono] text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
+          Tu espacio
+        </p>
+        <h1 className="mt-2 text-4xl font-semibold tracking-[-0.05em]">Biblioteca</h1>
+        <p className="mt-2 text-sm text-muted-foreground">
+          Tu contenido y una selección de creadores y títulos para descubrir.
+        </p>
+      </header>
+
+      <section>
+        <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <p className="mb-1 font-[DM_Mono] text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
+              Contenido personal
+            </p>
+            <h2 className="text-2xl font-semibold tracking-[-0.045em]">Tu contenido</h2>
+          </div>
+          <span className="rounded-full border border-border px-3 py-1 font-[DM_Mono] text-[9px] uppercase text-muted-foreground">
+            Sincronizado con tu cuenta
+          </span>
+        </div>
+
+        {!user && (
+          <p className="mb-5 rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">
+            Inicia sesión para ver tus álbumes, playlists y el contenido que has publicado.
+          </p>
+        )}
+        {error && (
+          <p role="alert" className="mb-5 rounded-lg border border-red-500/30 bg-red-500/5 p-4 text-sm text-red-500">
+            No se pudo cargar parte de tu contenido: {error}
+          </p>
+        )}
+        {loading && (
+          <p className="mb-5 rounded-lg border border-border bg-card p-5 text-sm text-muted-foreground">
+            Cargando tu biblioteca…
+          </p>
+        )}
+
+        {albums.length > 0 && (
+          <section className="mb-8">
+            <div className="mb-4">
+              <p className="font-[DM_Mono] text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
+                Álbumes guardados en backend
+              </p>
+              <h3 className="mt-1 text-lg font-semibold">Tus álbumes</h3>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+              {albums.map((album) => {
+                const firstTrack = album.tracks[0];
+                return (
+                  <article
+                    key={album.id}
+                    className="flex min-w-0 items-center gap-4 rounded-lg border border-border bg-card p-4"
+                  >
+                    {album.images[0]?.url ? (
+                      <img
+                        src={album.images[0].url}
+                        alt=""
+                        className="size-16 shrink-0 rounded-md object-cover"
+                      />
+                    ) : (
+                      <div className="grid size-16 shrink-0 place-items-center rounded-md bg-secondary text-muted-foreground">
+                        <Disc3 size={22} />
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <h4 className="truncate text-sm font-semibold">{album.title}</h4>
+                      <p className="mt-1 truncate text-xs text-muted-foreground">{album.artist}</p>
+                      <p className="mt-1 text-[10px] text-muted-foreground">
+                        {album.tracks_count} pistas · {album.status}
+                      </p>
+                    </div>
+                    {firstTrack && (
+                      <button
+                        type="button"
+                        aria-label={`Reproducir ${firstTrack.title}`}
+                        onClick={() => onChoose(studioReleaseToMediaItem(firstTrack))}
+                        className="grid size-9 shrink-0 place-items-center rounded-full bg-foreground text-background transition hover:opacity-80"
+                      >
+                        <Play size={14} fill="currentColor" />
+                      </button>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {playlists.length > 0 && (
+          <section className="mb-8">
+            <div className="mb-4">
+              <p className="font-[DM_Mono] text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
+                Playlists guardadas en backend
+              </p>
+              <h3 className="mt-1 text-lg font-semibold">Tus playlists</h3>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+              {playlists.map((playlist) => {
+                const firstTrack = playlist.tracks
+                  .slice()
+                  .sort((a, b) => a.position - b.position)
+                  .map(({ track_id }) => tracksById.get(track_id))
+                  .find((track): track is CatalogTrack => Boolean(track));
+                const playlistItem = firstTrack ? catalogTrackToMediaItem(firstTrack) : null;
+
+                return (
+                  <article
+                    key={playlist.id}
+                    className="flex min-w-0 items-center gap-4 rounded-lg border border-border bg-card p-4"
+                  >
+                    {firstTrack?.images[0]?.url ? (
+                      <img
+                        src={firstTrack.images[0].url}
+                        alt=""
+                        className="size-16 shrink-0 rounded-md object-cover"
+                      />
+                    ) : (
+                      <div className="grid size-16 shrink-0 place-items-center rounded-md bg-secondary text-muted-foreground">
+                        <ListMusic size={22} />
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <h4 className="truncate text-sm font-semibold">{playlist.title}</h4>
+                      <p className="mt-1 truncate text-xs text-muted-foreground">
+                        {playlist.description || `${playlist.tracks.length} pistas`}
+                      </p>
+                      <p className="mt-1 text-[10px] text-muted-foreground">
+                        {playlist.tracks.length} pistas · {playlist.is_public ? "Pública" : "Privada"}
+                      </p>
+                    </div>
+                    {playlistItem && (
+                      <button
+                        type="button"
+                        aria-label={`Reproducir ${firstTrack.title}`}
+                        onClick={() => onChoose(playlistItem)}
+                        className="grid size-9 shrink-0 place-items-center rounded-full bg-foreground text-background transition hover:opacity-80"
+                      >
+                        <Play size={14} fill="currentColor" />
+                      </button>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {releaseItems.length > 0 && (
+          <MediaSection
+            title="Tus lanzamientos"
+            eyebrow="Contenido publicado por ti"
+            items={releaseItems}
+            onChoose={onChoose}
+          />
+        )}
+
+        {user && !loading && albums.length === 0 && playlists.length === 0 && releaseItems.length === 0 && !error && (
+          <p className="rounded-lg border border-dashed border-border p-5 text-sm text-muted-foreground">
+            Aún no hay álbumes, playlists ni contenido publicado asociado a tu cuenta.
+          </p>
+        )}
+      </section>
+
+      <section>
+        <div className="mb-5">
+          <p className="mb-1 font-[DM_Mono] text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
+            Ejemplos mientras conectamos el seguimiento al backend
+          </p>
+          <h2 className="text-2xl font-semibold tracking-[-0.045em]">Creadores que sigues</h2>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {exampleCreators.map((creator, index) => (
+            <article key={creator} className="flex items-center gap-3 rounded-lg border border-border bg-card p-4">
+              <div className="grid size-11 shrink-0 place-items-center rounded-full bg-secondary font-[DM_Mono] text-sm">
+                {creator.slice(0, 1).toUpperCase()}
+              </div>
+              <div className="min-w-0">
+                <h3 className="truncate text-sm font-semibold">{creator}</h3>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {index % 2 === 0 ? "Música y novedades" : "Nuevos lanzamientos"} · ejemplo
+                </p>
+              </div>
+              <UsersRound size={15} className="ml-auto shrink-0 text-muted-foreground" />
+            </article>
+          ))}
+        </div>
+      </section>
+
+      <section>
+        <div className="mb-3 flex items-center gap-2">
+          <Heart size={16} className="text-red-500" />
+          <h2 className="text-2xl font-semibold tracking-[-0.045em]">Te gusta</h2>
+        </div>
+        <p className="mb-5 text-xs text-muted-foreground">
+          Ejemplos de contenido. Los likes todavía no se guardan en el backend.
+        </p>
+        <MediaSection
+          title="Recomendaciones guardadas"
+          eyebrow="Ejemplos · sincronización pendiente"
+          items={examples.slice(0, 5)}
+          onChoose={onChoose}
+        />
+      </section>
+    </div>
+  );
+}
+
+function mediaType(kind: StudioRelease["media_kind"]): MediaItem["type"] {
+  switch (kind) {
+    case "VIDEO":
+      return "Movie";
+    case "PODCAST":
+      return "Podcast";
+    case "AUDIOBOOK":
+      return "Audiobook";
+    default:
+      return "Music";
+  }
+}
+
+function catalogTrackToMediaItem(track: CatalogTrack): MediaItem {
+  return studioReleaseToMediaItem(track);
+}
+
+function studioReleaseToMediaItem(track: StudioRelease): MediaItem {
+  return {
+    title: track.title,
+    creator: track.artist,
+    type: mediaType(track.media_kind),
+    image: track.images[0]?.url ?? "",
+    meta: track.duration_secs > 0 ? formatDuration(track.duration_secs) : track.media_kind,
+    status: track.status,
+    trackId:
+      track.source_kind === "LOCAL" && track.media_kind !== "VIDEO"
+        ? track.id
+        : undefined,
+  };
+}
+
+function formatClock(seconds: number): string {
+  const minutes = Math.floor(seconds / 60);
+  const remainingSeconds = Math.floor(seconds % 60);
+  return `${minutes}:${String(remainingSeconds).padStart(2, "0")}`;
+}
+
+function formatDuration(durationSecs: number): string {
+  const hours = Math.floor(durationSecs / 3600);
+  const minutes = Math.floor((durationSecs % 3600) / 60);
+  const seconds = durationSecs % 60;
+  return hours > 0
+    ? `${hours}h ${minutes}m`
+    : `${minutes}m ${String(seconds).padStart(2, "0")}s`;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : "Error inesperado.";
 }
 
 function MediaSection({
@@ -666,7 +1313,7 @@ function MediaSection({
             const TypeIcon = typeIcons[item.type];
             return (
               <article
-                key={item.title}
+                key={`${item.type}:${item.title}:${item.creator}`}
                 role="button"
                 tabIndex={0}
                 onClick={() => onChoose(item)}
@@ -698,6 +1345,11 @@ function MediaSection({
                     <h3 className="truncate text-sm font-semibold">{item.title}</h3>
                     <p className="mt-1 truncate text-xs text-muted-foreground">{item.creator}</p>
                   </div>
+                  {item.status && (
+                    <span className="shrink-0 rounded-full border border-border px-2 py-1 font-[DM_Mono] text-[9px] uppercase text-muted-foreground">
+                      {item.status}
+                    </span>
+                  )}
                   <button aria-label={`More options for ${item.title}`} onClick={(event) => event.stopPropagation()} className="shrink-0 text-muted-foreground opacity-0 transition group-hover:opacity-100">
                     <MoreHorizontal size={17} />
                   </button>

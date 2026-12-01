@@ -92,6 +92,8 @@ services:
     restart: always
     env_file:
       - ../.env.example
+    volumes:
+      - media_uploads:/app/uploads
     depends_on:
       - mariadb
       - redis
@@ -186,3 +188,10 @@ volumes:
   ollama_data:
     name: ollama_data
     driver: local
+  media_uploads:
+    name: media_uploads
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${USER_DATA_PATH}/media_uploads
