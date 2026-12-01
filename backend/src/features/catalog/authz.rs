@@ -3,9 +3,14 @@ use axum::{
     http::{header, request::Parts},
 };
 use redis::AsyncCommands;
+use sea_orm::EntityTrait;
 use serde::{Deserialize, Serialize};
 
-use crate::{error::AppError, features::catalog::dto::UserRole, state::AppState};
+use crate::{
+    error::AppError,
+    features::{catalog::dto::UserRole, users::model::Entity as User},
+    state::AppState,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionData {
@@ -21,6 +26,24 @@ pub struct CurrentUser {
 
 pub fn session_redis_key(token: &str) -> String {
     format!("auth:session:{}", token)
+}
+
+pub fn user_role_from_db(raw: &str) -> UserRole {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "admin" => UserRole::Admin,
+        "artist" => UserRole::Artist,
+        "creator" => UserRole::Creator,
+        _ => UserRole::Listener,
+    }
+}
+
+pub fn user_role_to_db(role: &UserRole) -> &'static str {
+    match role {
+        UserRole::Listener => "listener",
+        UserRole::Artist => "artist",
+        UserRole::Creator => "creator",
+        UserRole::Admin => "admin",
+    }
 }
 
 impl FromRequestParts<AppState> for CurrentUser {
@@ -51,10 +74,14 @@ impl FromRequestParts<AppState> for CurrentUser {
         let json_str = raw_json.ok_or(AppError::Unauthorized)?;
         let session: SessionData = serde_json::from_str(&json_str)
             .map_err(|e| AppError::Internal(format!("Sesión corrupta en Redis: {}", e)))?;
+        let user = User::find_by_id(session.user_id)
+            .one(&state.db)
+            .await?
+            .ok_or(AppError::Unauthorized)?;
 
         Ok(CurrentUser {
-            id: session.user_id,
-            role: session.role,
+            id: user.id,
+            role: user_role_from_db(&user.role),
         })
     }
 }
@@ -83,7 +110,7 @@ pub fn ensure_owner_or_admin(user: &CurrentUser, owner_id: Option<i32>) -> Resul
 
 #[cfg(test)]
 mod tests {
-    use super::{CurrentUser, ensure_creator_or_admin};
+    use super::{CurrentUser, ensure_creator_or_admin, user_role_from_db, user_role_to_db};
     use crate::features::catalog::dto::UserRole;
 
     #[test]
@@ -98,5 +125,18 @@ mod tests {
         for role in [UserRole::Artist, UserRole::Creator, UserRole::Admin] {
             assert!(ensure_creator_or_admin(&CurrentUser { id: 1, role }).is_ok());
         }
+    }
+
+    #[test]
+    fn database_role_names_round_trip() {
+        for role in [
+            UserRole::Listener,
+            UserRole::Artist,
+            UserRole::Creator,
+            UserRole::Admin,
+        ] {
+            assert_eq!(user_role_from_db(user_role_to_db(&role)), role);
+        }
+        assert_eq!(user_role_from_db("user"), UserRole::Listener);
     }
 }

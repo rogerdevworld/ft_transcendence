@@ -19,12 +19,11 @@ type AccountProfile = {
 type AccountSection = 'profile' | 'settings';
 
 async function responseError(response: Response, fallback: string): Promise<Error> {
-  const fallbackWithStatus = `${fallback} (HTTP ${response.status})`;
   try {
     const body = (await response.json()) as { message?: string; error?: string };
-    return new Error(body.message || body.error || fallbackWithStatus);
+    return new Error(body.message || body.error || `${fallback} (HTTP ${response.status})`);
   } catch {
-    return new Error(fallbackWithStatus);
+    return new Error(`${fallback} (HTTP ${response.status})`);
   }
 }
 

@@ -8,7 +8,7 @@ use sea_orm::{ActiveModelTrait, EntityTrait, Set};
 use crate::{
     error::AppError,
     features::{
-        catalog::authz::{CurrentUser, ensure_owner_or_admin},
+        catalog::authz::{CurrentUser, ensure_owner_or_admin, user_role_from_db, user_role_to_db},
         catalog::dto::{UserRole, parse_images, serialize_images},
         users::{
             dto::{CreateUserDto, UpdateUserDto, UserResponse},
@@ -19,19 +19,7 @@ use crate::{
 };
 
 fn role_to_db(role: &UserRole) -> String {
-    match role {
-        UserRole::Listener => "listener".to_string(),
-        other => format!("{other:?}").to_lowercase(),
-    }
-}
-
-fn role_from_db(raw: &str) -> UserRole {
-    match raw.trim().to_lowercase().as_str() {
-        "listener" | "user" => UserRole::Listener,
-        "admin" => UserRole::Admin,
-        "creator" | "artist" => UserRole::Creator,
-        _ => UserRole::Listener,
-    }
+    user_role_to_db(role).to_string()
 }
 
 fn validate_public_registration(
@@ -67,7 +55,7 @@ fn authorize_profile_update(
 }
 
 fn to_response(user: model::Model) -> UserResponse {
-    let role = role_from_db(&user.role);
+    let role = user_role_from_db(&user.role);
     let images = parse_images(&user.images);
 
     UserResponse {

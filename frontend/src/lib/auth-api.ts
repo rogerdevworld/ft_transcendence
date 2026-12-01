@@ -45,59 +45,22 @@ interface AuthTokenResponse {
   user: AuthUser;
 }
 
-export interface RegisterResponse {
+interface RegistrationResponse {
   access_token?: string;
-  user?: AuthUser;
   challenge_id?: string;
-  message?: string;
+  user?: AuthUser;
 }
 
 const TOKEN_KEY = "access_token";
 const USER_KEY = "current_user";
 
-function persistAccessToken(accessToken: string): void {
-  localStorage.setItem(TOKEN_KEY, accessToken);
-  const secure = window.location.protocol === "https:" ? "; Secure" : "";
-  document.cookie = `${TOKEN_KEY}=${encodeURIComponent(accessToken)}; Path=/; Max-Age=86400; SameSite=Lax${secure}`;
-}
-
-export function saveCurrentUser(user: AuthUser): void {
-  localStorage.setItem(USER_KEY, JSON.stringify(user));
-  window.dispatchEvent(new Event("auth-session-changed"));
-}
-
 async function responseError(response: Response, fallback: string): Promise<Error> {
-  const fallbackWithStatus = `${fallback} (HTTP ${response.status})`;
   try {
     const body = (await response.json()) as { message?: string; error?: string };
-    return new Error(body.message || body.error || fallbackWithStatus);
+    return new Error(body.message || body.error || fallback);
   } catch {
-    return new Error(fallbackWithStatus);
+    return new Error(fallback);
   }
-}
-
-async function authenticatedFetch(
-  path: string,
-  init: RequestInit = {},
-): Promise<Response> {
-  const token = getAccessToken();
-  if (!token) {
-    throw new Error("Inicia sesión para continuar.");
-  }
-
-  const headers = new Headers(init.headers);
-  headers.set("Authorization", `Bearer ${token}`);
-  if (init.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) {
-    headers.set("Content-Type", "application/json");
-  }
-
-  const response = await fetch(path, { ...init, headers });
-  if (!response.ok) {
-    const error = await responseError(response, "No se pudo completar la solicitud.");
-    if (response.status === 401) clearSession();
-    throw error;
-  }
-  return response;
 }
 
 export function getAccessToken(): string | null {
@@ -117,6 +80,11 @@ export function getCurrentUser(): AuthUser | null {
   } catch {
     return null;
   }
+}
+
+export function saveCurrentUser(user: AuthUser): void {
+  localStorage.setItem(USER_KEY, JSON.stringify(user));
+  window.dispatchEvent(new Event("auth-session-changed"));
 }
 
 export async function loginWithCredentials(
@@ -140,6 +108,29 @@ export async function loginWithCredentials(
   return challenge;
 }
 
+export async function registerAccount(input: {
+  display_name: string;
+  email: string;
+  password: string;
+}): Promise<RegistrationResponse> {
+  const response = await fetch("/api/users", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+
+  if (!response.ok) {
+    throw await responseError(response, "No se pudo crear la cuenta.");
+  }
+
+  const user = (await response.json()) as AuthUser;
+  if (!user || (typeof user.id !== "string" && typeof user.id !== "number")) {
+    throw new Error("El servidor devolvió una respuesta de registro incompleta.");
+  }
+
+  return { user };
+}
+
 export async function verifyTwoFactor(
   challengeId: string,
   code: string,
@@ -159,35 +150,30 @@ export async function verifyTwoFactor(
     throw new Error("El servidor devolvió una respuesta de inicio de sesión incompleta.");
   }
 
-  persistAccessToken(data.access_token);
+  localStorage.setItem(TOKEN_KEY, data.access_token);
   saveCurrentUser(data.user);
   return data.user;
 }
 
-export async function registerAccount(payload: {
-  email: string;
-  password: string;
-  display_name: string;
-}): Promise<RegisterResponse> {
-  const response = await fetch("/api/users", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
+async function authenticatedFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  const token = getAccessToken();
+  if (!token) {
+    throw new Error("Inicia sesión para continuar.");
+  }
 
+  const headers = new Headers(init.headers);
+  headers.set("Authorization", `Bearer ${token}`);
+  if (init.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  const response = await fetch(path, { ...init, headers });
   if (!response.ok) {
-    throw await responseError(response, "No se pudo crear la cuenta.");
+    const error = await responseError(response, "No se pudo completar la solicitud.");
+    if (response.status === 401) clearSession();
+    throw error;
   }
-
-  const data = (await response.json()) as RegisterResponse;
-  if (data.access_token) {
-    persistAccessToken(data.access_token);
-    if (data.user) {
-      saveCurrentUser(data.user);
-    }
-  }
-
-  return data;
+  return response;
 }
 
 export async function fetchMyProfile(): Promise<AuthUser> {
@@ -246,6 +232,5 @@ export async function fetchStudioReleases(): Promise<StudioRelease[]> {
 export function clearSession(): void {
   localStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(USER_KEY);
-  document.cookie = `${TOKEN_KEY}=; Path=/; Max-Age=0; SameSite=Lax`;
   window.dispatchEvent(new Event("auth-session-changed"));
 }

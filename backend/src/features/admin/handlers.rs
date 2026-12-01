@@ -11,7 +11,10 @@ use crate::{
         admin::dto::{
             AdminActionResponse, AdminStatsResponse, AdminUpdateTrackDto, AdminUpdateUserDto,
         },
-        catalog::{authz::CurrentUser, dto::UserRole},
+        catalog::{
+            authz::{CurrentUser, user_role_from_db, user_role_to_db},
+            dto::UserRole,
+        },
         music_rooms::model::Entity as MusicRoom,
         tracks::model::{self, Entity as Track},
         users::{
@@ -31,7 +34,8 @@ fn ensure_admin(user: &CurrentUser) -> Result<(), AppError> {
     }
 }
 
-fn user_to_response(u: user_model::Model, role: UserRole) -> UserResponse {
+fn user_to_response(u: user_model::Model) -> UserResponse {
+    let role = user_role_from_db(&u.role);
     UserResponse {
         id: u.id,
         email: u.email,
@@ -69,10 +73,7 @@ pub async fn list_users(
     ensure_admin(&user)?;
 
     let users = User::find().all(&state.db).await?;
-    let list = users
-        .into_iter()
-        .map(|u| user_to_response(u, UserRole::Listener))
-        .collect();
+    let list = users.into_iter().map(user_to_response).collect();
 
     Ok(Json(list))
 }
@@ -90,7 +91,7 @@ pub async fn get_user(
         .await?
         .ok_or_else(|| AppError::NotFound(format!("Usuario {} no encontrado", id)))?;
 
-    Ok(Json(user_to_response(target, UserRole::Listener)))
+    Ok(Json(user_to_response(target)))
 }
 
 // PATCH /api/admin/users/{id}
@@ -107,7 +108,6 @@ pub async fn update_user(
         .await?
         .ok_or_else(|| AppError::NotFound(format!("Usuario {} no encontrado", id)))?;
 
-    let role = payload.role.unwrap_or(UserRole::Listener);
     let mut active: user_model::ActiveModel = target.into();
 
     if let Some(display_name) = payload.display_name {
@@ -129,9 +129,12 @@ pub async fn update_user(
         }
         active.subscription_plan = Set(normalized);
     }
+    if let Some(role) = payload.role {
+        active.role = Set(user_role_to_db(&role).to_string());
+    }
 
     let updated = active.update(&state.db).await?;
-    Ok(Json(user_to_response(updated, role)))
+    Ok(Json(user_to_response(updated)))
 }
 
 // DELETE /api/admin/users/{id}

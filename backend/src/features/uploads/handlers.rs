@@ -2,7 +2,7 @@ use axum::{
     Json,
     body::Body,
     extract::{Multipart, Path, State},
-    http::StatusCode,
+    http::{HeaderValue, StatusCode, header},
     response::Response,
 };
 use sea_orm::{ActiveModelTrait, Set};
@@ -94,39 +94,6 @@ fn compute_sha256_hex(data: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(data);
     hex::encode(hasher.finalize())
-}
-
-pub async fn get_uploaded_image(Path(filename): Path<String>) -> Result<Response, AppError> {
-    let (image_id, extension) = filename
-        .rsplit_once('.')
-        .ok_or_else(|| AppError::NotFound("Imagen no encontrada".to_string()))?;
-    let image_id = Uuid::parse_str(image_id)
-        .map_err(|_| AppError::NotFound("Imagen no encontrada".to_string()))?;
-    let extension = extension.to_ascii_lowercase();
-    let mime_type = match extension.as_str() {
-        "jpg" => "image/jpeg",
-        "png" => "image/png",
-        "webp" => "image/webp",
-        _ => return Err(AppError::NotFound("Imagen no encontrada".to_string())),
-    };
-
-    let path = uploads_root_dir()
-        .join("images")
-        .join(format!("{image_id}.{extension}"));
-    let bytes = fs::read(&path).await.map_err(|error| {
-        if error.kind() == std::io::ErrorKind::NotFound {
-            AppError::NotFound("Imagen no encontrada".to_string())
-        } else {
-            AppError::Internal(format!("No se pudo leer la imagen: {error}"))
-        }
-    })?;
-
-    Response::builder()
-        .status(StatusCode::OK)
-        .header("Content-Type", mime_type)
-        .header("Cache-Control", "public, max-age=31536000, immutable")
-        .body(Body::from(bytes))
-        .map_err(|error| AppError::Internal(format!("No se pudo responder la imagen: {error}")))
 }
 
 fn build_video_chunks_with_hash(
@@ -239,6 +206,41 @@ pub async fn upload_image(
             sha256,
         }),
     ))
+}
+
+// GET /api/uploads/images/{filename}
+pub async fn get_image(Path(filename): Path<String>) -> Result<Response, AppError> {
+    let (stem, extension) = filename
+        .rsplit_once('.')
+        .ok_or_else(|| AppError::NotFound("Imagen no encontrada".to_string()))?;
+    if Uuid::parse_str(stem).is_err() {
+        return Err(AppError::NotFound("Imagen no encontrada".to_string()));
+    }
+
+    let content_type = match extension.to_ascii_lowercase().as_str() {
+        "jpg" => "image/jpeg",
+        "png" => "image/png",
+        "webp" => "image/webp",
+        _ => return Err(AppError::NotFound("Imagen no encontrada".to_string())),
+    };
+    let image_path = uploads_root_dir().join("images").join(&filename);
+    let bytes = fs::read(image_path).await.map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            AppError::NotFound("Imagen no encontrada".to_string())
+        } else {
+            AppError::Internal(format!("Error leyendo imagen: {}", error))
+        }
+    })?;
+
+    let mut response = Response::new(Body::from(bytes));
+    response
+        .headers_mut()
+        .insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=31536000, immutable"),
+    );
+    Ok(response)
 }
 
 // POST /api/uploads/media
