@@ -61,6 +61,85 @@ type MediaItem = {
   trackId?: number;
 };
 
+type PlaybackSnapshot = {
+  item: MediaItem;
+  currentTime: number;
+};
+
+const PLAYBACK_STORAGE_KEY = "music-room-playback";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function isMediaType(value: unknown): value is MediaItem["type"] {
+  return (
+    value === "Music" ||
+    value === "Movie" ||
+    value === "Series" ||
+    value === "Podcast" ||
+    value === "Audiobook" ||
+    value === "Live"
+  );
+}
+
+function readPlaybackSnapshot(): PlaybackSnapshot | null {
+  const raw = localStorage.getItem(PLAYBACK_STORAGE_KEY);
+  if (!raw) return null;
+
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!isRecord(parsed) || !isRecord(parsed.item)) {
+      localStorage.removeItem(PLAYBACK_STORAGE_KEY);
+      return null;
+    }
+
+    const { item, currentTime } = parsed;
+    if (
+      typeof item.trackId !== "number" ||
+      !Number.isInteger(item.trackId) ||
+      item.trackId <= 0 ||
+      typeof item.title !== "string" ||
+      typeof item.creator !== "string" ||
+      !isMediaType(item.type) ||
+      typeof item.image !== "string" ||
+      typeof item.meta !== "string" ||
+      typeof currentTime !== "number" ||
+      !Number.isFinite(currentTime) ||
+      currentTime < 0
+    ) {
+      localStorage.removeItem(PLAYBACK_STORAGE_KEY);
+      return null;
+    }
+
+    const restoredItem: MediaItem = {
+      trackId: item.trackId,
+      title: item.title,
+      creator: item.creator,
+      type: item.type,
+      image: item.image,
+      meta: item.meta,
+      ...(typeof item.status === "string" ? { status: item.status } : {}),
+    };
+    return { item: restoredItem, currentTime };
+  } catch {
+    localStorage.removeItem(PLAYBACK_STORAGE_KEY);
+    return null;
+  }
+}
+
+function savePlaybackSnapshot(item: MediaItem, currentTime: number): void {
+  if (!item.trackId) return;
+  localStorage.setItem(
+    PLAYBACK_STORAGE_KEY,
+    JSON.stringify({ item, currentTime }),
+  );
+}
+
+function clearPlaybackSnapshot(): void {
+  localStorage.removeItem(PLAYBACK_STORAGE_KEY);
+}
+
 const items: MediaItem[] = [
   {
     title: "Open Frequencies",
@@ -267,14 +346,21 @@ export default function App() {
   const [dark, setDark] = useState(true);
   const [activeFilter, setActiveFilter] = useState("All");
   const [query, setQuery] = useState("");
-  const [selected, setSelected] = useState<MediaItem>(items[0]);
+  const [restoredPlayback] = useState<PlaybackSnapshot | null>(() =>
+    readPlaybackSnapshot(),
+  );
+  const [selected, setSelected] = useState<MediaItem>(
+    () => restoredPlayback?.item ?? items[0],
+  );
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
   const [volume, setVolume] = useState(0.8);
   const [playbackRate, setPlaybackRate] = useState(1);
   const [audioSettingsOpen, setAudioSettingsOpen] = useState(false);
   const [audioError, setAudioError] = useState<string | null>(null);
-  const [currentTime, setCurrentTime] = useState(0);
+  const [currentTime, setCurrentTime] = useState(
+    () => restoredPlayback?.currentTime ?? 0,
+  );
   const [audioDuration, setAudioDuration] = useState(0);
   const [liked, setLiked] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(true);
@@ -282,6 +368,20 @@ export default function App() {
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [profileInitialSection, setProfileInitialSection] = useState<"profile" | "creator">("profile");
   const audioRef = useRef<HTMLAudioElement>(null);
+  const pendingResumeRef = useRef<number | null>(
+    restoredPlayback?.currentTime ?? null,
+  );
+
+  useEffect(() => {
+    const saveBeforePageExit = () => {
+      const audio = audioRef.current;
+      if (selected.trackId && audio) {
+        savePlaybackSnapshot(selected, audio.currentTime);
+      }
+    };
+    window.addEventListener("pagehide", saveBeforePageExit);
+    return () => window.removeEventListener("pagehide", saveBeforePageExit);
+  }, [selected]);
   const audioSource = selected.trackId ? `/api/tracks/${selected.trackId}/stream` : null;
 
   useEffect(() => {
@@ -351,6 +451,8 @@ export default function App() {
 
     const nextSelected = items.find((item) => matchesFilter(item, filter));
     if (nextSelected) {
+      pendingResumeRef.current = null;
+      clearPlaybackSnapshot();
       setSelected(nextSelected);
       setDetailsOpen(true);
       setPlaying(false);
@@ -365,6 +467,7 @@ export default function App() {
   };
 
   const chooseItem = (item: MediaItem) => {
+    pendingResumeRef.current = null;
     setLibraryOpen(false);
     setSelected(item);
     setDetailsOpen(true);
@@ -374,9 +477,11 @@ export default function App() {
     setAudioError(null);
 
     if (!item.trackId) {
+      clearPlaybackSnapshot();
       setPlaying(true);
       return;
     }
+    savePlaybackSnapshot(item, 0);
 
     const audio = audioRef.current;
     if (!audio) {
@@ -418,6 +523,7 @@ export default function App() {
     if (!audio.paused) {
       audio.pause();
       setPlaying(false);
+      savePlaybackSnapshot(selected, audio.currentTime);
       return;
     }
 
@@ -750,6 +856,7 @@ export default function App() {
                     const time = Number(event.currentTarget.value);
                     if (audioRef.current) audioRef.current.currentTime = time;
                     setCurrentTime(time);
+                    savePlaybackSnapshot(selected, time);
                   }}
                   className="h-1 min-w-0 flex-1 cursor-pointer accent-foreground disabled:cursor-not-allowed"
                 />
@@ -781,10 +888,27 @@ export default function App() {
           ref={audioRef}
           preload="metadata"
           className="hidden"
-          onLoadedMetadata={(event) => setAudioDuration(event.currentTarget.duration || 0)}
-          onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)}
+          onLoadedMetadata={(event) => {
+            const duration = event.currentTarget.duration || 0;
+            setAudioDuration(duration);
+            const resumeAt = pendingResumeRef.current;
+            if (resumeAt !== null) {
+              const time = duration > 0 ? Math.min(resumeAt, duration) : resumeAt;
+              event.currentTarget.currentTime = time;
+              setCurrentTime(time);
+              pendingResumeRef.current = null;
+            }
+          }}
+          onTimeUpdate={(event) => {
+            const time = event.currentTarget.currentTime;
+            setCurrentTime(time);
+            if (selected.trackId) savePlaybackSnapshot(selected, time);
+          }}
           onPlay={() => setPlaying(true)}
-          onEnded={() => setPlaying(false)}
+          onEnded={() => {
+            setPlaying(false);
+            clearPlaybackSnapshot();
+          }}
           onError={() => {
             if (selected.trackId) {
               setPlaying(false);
