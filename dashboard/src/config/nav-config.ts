@@ -35,29 +35,35 @@ import { NavGroup } from '@/types';
  */
 export const navGroups: NavGroup[] = [
   {
-    label: 'Overview',
+    label: 'Principal',
     items: [
       {
-        title: 'Music dashboard',
-        url: '/dashboard',
+        title: 'Panel principal',
+        url: '/',
         icon: 'dashboard',
         isActive: false,
         shortcut: ['d', 'd'],
         items: []
       },
       {
-        title: 'Tracks',
-        url: '/dashboard#tracks',
-        icon: 'product',
-        shortcut: ['p', 'p'],
+        title: 'Users',
+        url: '/users',
+        icon: 'teams',
+        isActive: false,
+        shortcut: ['u', 'u'],
+        items: []
+      },
+      {
+        title: 'Artists & creators',
+        url: '/artists',
+        icon: 'music',
         isActive: false,
         items: []
       },
       {
-        title: 'Users & artists',
-        url: '/dashboard#users',
-        icon: 'teams',
-        shortcut: ['u', 'u'],
+        title: 'Calendar',
+        url: '/calendar',
+        icon: 'calendar',
         isActive: false,
         items: []
       },
@@ -69,69 +75,72 @@ export const navGroups: NavGroup[] = [
         isActive: false,
         items: []
       },
+    ]
+  },
+  {
+    label: 'Platform',
+    items: [
       {
-        title: 'Chat',
-        url: '/chat',
-        icon: 'chat',
-        shortcut: ['c', 'c'],
+        title: 'Music',
+        url: '/music',
+        icon: 'music',
         isActive: false,
-        items: []
+        items: [
+          { title: 'Tracks', url: '/music#content', icon: 'product' },
+          { title: 'Artists', url: '/music#creators', icon: 'teams' }
+        ]
       },
       {
-        title: 'AI Chat',
-        url: '/ai-chat',
-        icon: 'sparkles',
-        shortcut: ['a', 'i'],
+        title: 'Podcasts',
+        url: '/podcasts',
+        icon: 'music',
+        isActive: false,
+        items: [
+          { title: 'Episodes', url: '/podcasts#content', icon: 'product' },
+          { title: 'Creators', url: '/podcasts#creators', icon: 'teams' }
+        ]
+      },
+      {
+        title: 'Videos',
+        url: '/videos',
+        icon: 'video',
+        isActive: false,
+        items: [
+          { title: 'Library', url: '/videos#content', icon: 'product' },
+          { title: 'Creators', url: '/videos#creators', icon: 'teams' }
+        ]
+      },
+      {
+        title: 'Audiobooks',
+        url: '/audiobooks',
+        icon: 'post',
+        isActive: false,
+        items: [
+          { title: 'Library', url: '/audiobooks#content', icon: 'product' },
+          { title: 'Creators', url: '/audiobooks#creators', icon: 'teams' }
+        ]
+      },
+      {
+        title: 'Live',
+        url: '/live',
+        icon: 'video',
         isActive: false,
         items: []
       }
     ]
   },
   {
-    label: 'Elements',
+    label: 'Support',
     items: [
       {
-        title: 'Forms',
-        url: '#',
-        icon: 'forms',
-        isActive: true,
+        title: 'Support tickets',
+        url: '/support',
+        icon: 'chat',
         items: [
-          {
-            title: 'Basic Form',
-            url: '/forms/basic',
-            icon: 'forms',
-            shortcut: ['f', 'f']
-          },
-          {
-            title: 'Multi-Step Form',
-            url: '/forms/multi-step',
-            icon: 'forms'
-          },
-          {
-            title: 'Sheet & Dialog',
-            url: '/forms/sheet-form',
-            icon: 'forms'
-          },
-          {
-            title: 'Advanced Patterns',
-            url: '/forms/advanced',
-            icon: 'forms'
-          }
+          { title: 'Inbox', url: '/support#inbox', icon: 'chat' },
+          { title: 'Metrics', url: '/support#stats', icon: 'dashboard' },
+          { title: 'Resolved', url: '/support#resolved-tickets', icon: 'check' }
         ]
-      },
-      {
-        title: 'React Query',
-        url: '/react-query',
-        icon: 'code',
-        isActive: false,
-        items: []
-      },
-      {
-        title: 'Icons',
-        url: '/elements/icons',
-        icon: 'palette',
-        isActive: false,
-        items: []
       }
     ]
   },
@@ -144,6 +153,11 @@ export const navGroups: NavGroup[] = [
         icon: 'post',
         items: [
           {
+            title: 'User guide',
+            url: '/documentation',
+            icon: 'post'
+          },
+          {
             title: 'API',
             url: '/api',
             icon: 'code'
@@ -152,29 +166,4 @@ export const navGroups: NavGroup[] = [
       }
     ]
   },
-  {
-    label: '',
-    items: [
-      {
-        title: 'Account',
-        url: '#',
-        icon: 'account',
-        isActive: true,
-        items: [
-          {
-            title: 'My profile',
-            url: '/account',
-            icon: 'account',
-            shortcut: ['a', 'c']
-          },
-          {
-            title: 'Notifications',
-            url: '/notifications',
-            icon: 'notification',
-            shortcut: ['n', 'n']
-          }
-        ]
-      }
-    ]
-  }
 ];

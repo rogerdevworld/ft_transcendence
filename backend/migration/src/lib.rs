@@ -12,6 +12,9 @@ mod m20261201_000008_create_albums_table;
 mod m20261201_000009_create_playlists_tables;
 mod m20261202_000001_artist_profiles_and_applications;
 mod m20261202_000002_activity_events;
+mod m20261202_000003_support_tickets;
+mod m20261202_000004_notifications_and_creator_events;
+mod m20261202_000005_artist_follows;
 
 pub struct Migrator;
 
@@ -31,6 +34,9 @@ impl MigratorTrait for Migrator {
             Box::new(m20261201_000009_create_playlists_tables::Migration),
             Box::new(m20261202_000001_artist_profiles_and_applications::Migration),
             Box::new(m20261202_000002_activity_events::Migration),
+            Box::new(m20261202_000003_support_tickets::Migration),
+            Box::new(m20261202_000004_notifications_and_creator_events::Migration),
+            Box::new(m20261202_000005_artist_follows::Migration),
         ]
     }
 }

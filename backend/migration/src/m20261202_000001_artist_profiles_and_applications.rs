@@ -1,5 +1,4 @@
 use sea_orm_migration::prelude::*;
-use sea_orm_migration::sea_orm::ConnectionTrait;
 
 #[derive(DeriveMigrationName)]
 pub struct Migration;
@@ -25,9 +24,16 @@ impl MigrationTrait for Migration {
             .await?;
 
         manager
-            .get_connection()
-            .execute_unprepared(
-                "UPDATE users SET artist_application_status = 'APPROVED' WHERE LOWER(role) = 'artist'",
+            .execute(
+                Query::update()
+                    .table(Users::Table)
+                    .value(Users::ArtistApplicationStatus, "APPROVED")
+                    .and_where(
+                        Expr::col(Users::Role)
+                            .eq("ARTIST")
+                            .or(Expr::col(Users::Role).eq("artist")),
+                    )
+                    .to_owned(),
             )
             .await?;
 
@@ -52,6 +58,7 @@ impl MigrationTrait for Migration {
 #[derive(DeriveIden)]
 enum Users {
     Table,
+    Role,
     ArtistBio,
     BannerImage,
     ArtistApplicationStatus,

@@ -8,14 +8,14 @@ use tempfile::tempdir;
 use uuid::Uuid;
 
 use crate::{
+    audio::{convert_to_wav_16k, maybe_translate_text, run_whisper_cli},
     dto::{
-        AssistantRequest, AssistantResponse, IngestDocRequest, IngestDocResponse, KnowledgeDoc,
-        RagQueryRequest, RagQueryResponse, RecommendationRequest, RecommendationResponse,
-        ScoredTrack, AudioTranscribeResponse, EmbedRequest, EmbedResponse, RagContextChunk, 
-        RagGenerateRequest, RagGenerateResponse,
+        AssistantRequest, AssistantResponse, AudioTranscribeResponse, EmbedRequest, EmbedResponse,
+        IngestDocRequest, IngestDocResponse, KnowledgeDoc, RagContextChunk, RagGenerateRequest,
+        RagGenerateResponse, RagQueryRequest, RagQueryResponse, RecommendationRequest,
+        RecommendationResponse, ScoredTrack, TrackItem,
     },
     rag::{embed_text, generate_answer, retrieve_top_docs, save_document},
-    audio::{convert_to_wav_16k, maybe_translate_text, run_whisper_cli},
     state::AppState,
 };
 
@@ -74,6 +74,11 @@ pub async fn recommendations(
         .map(|a| a.trim().to_lowercase())
         .collect();
 
+    let request_text = payload
+        .request_text
+        .as_deref()
+        .unwrap_or_default()
+        .to_lowercase();
     let mut scored: Vec<ScoredTrack> = payload
         .candidate_tracks
         .into_iter()
@@ -89,9 +94,14 @@ pub async fn recommendations(
                     score += 1;
                 }
             }
-            if followed.contains(&track.title.trim().to_lowercase()) {
+            if track
+                .artist
+                .as_ref()
+                .is_some_and(|artist| followed.contains(&artist.trim().to_lowercase()))
+            {
                 score += 2;
             }
+            score += prompt_score(&track, &request_text);
             ScoredTrack { score, track }
         })
         .collect();
@@ -103,6 +113,81 @@ pub async fn recommendations(
         recommendations: scored,
         embed_model: state.embed_model,
     })
+}
+
+fn prompt_score(track: &TrackItem, request_text: &str) -> i32 {
+    let request_terms = request_text
+        .split(|character: char| !character.is_alphanumeric())
+        .filter(|term| term.chars().count() > 2)
+        .collect::<Vec<_>>();
+    let searchable_text = format!(
+        "{} {} {} {} {}",
+        track.title,
+        track.artist.as_deref().unwrap_or_default(),
+        track.genre.as_deref().unwrap_or_default(),
+        track.tags.join(" "),
+        track.mood.as_deref().unwrap_or_default(),
+    )
+    .to_lowercase();
+    let mut score = request_terms
+        .iter()
+        .filter(|term| searchable_text.contains(**term))
+        .count() as i32
+        * 2;
+    let wants_to_learn = has_any_term(
+        request_text,
+        &[
+            "learn", "learning", "study", "aprender", "estudiar", "curso",
+        ],
+    );
+    let wants_to_listen = has_any_term(
+        request_text,
+        &[
+            "listen",
+            "listening",
+            "hear",
+            "music",
+            "escuchar",
+            "oir",
+            "oír",
+            "musica",
+            "música",
+        ],
+    );
+    let wants_to_watch = has_any_term(
+        request_text,
+        &[
+            "watch",
+            "watching",
+            "see",
+            "video",
+            "film",
+            "ver",
+            "mirar",
+            "pelicula",
+            "película",
+        ],
+    );
+
+    match track
+        .media_kind
+        .as_deref()
+        .unwrap_or_default()
+        .to_ascii_uppercase()
+        .as_str()
+    {
+        "PODCAST" | "AUDIOBOOK" if wants_to_learn => score += 5,
+        "AUDIO" | "PODCAST" | "AUDIOBOOK" if wants_to_listen => score += 4,
+        "VIDEO" if wants_to_watch => score += 5,
+        _ => {}
+    }
+
+    score
+}
+
+fn has_any_term(text: &str, terms: &[&str]) -> bool {
+    text.split(|character: char| !character.is_alphanumeric())
+        .any(|token| terms.contains(&token))
 }
 
 pub async fn ingest_document(
@@ -327,4 +412,44 @@ pub async fn rag_generate(
     .await?;
 
     Ok(Json(RagGenerateResponse { answer }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::prompt_score;
+    use crate::dto::TrackItem;
+    use serde_json::json;
+
+    fn track(title: &str, media_kind: &str) -> TrackItem {
+        TrackItem {
+            id: json!(1),
+            title: title.to_string(),
+            genre: None,
+            artist: None,
+            media_kind: Some(media_kind.to_string()),
+            tags: Vec::new(),
+            mood: None,
+        }
+    }
+
+    #[test]
+    fn learning_prompt_prioritizes_podcasts_and_matching_titles() {
+        let podcast = track("Aprender fotografía", "PODCAST");
+        let video = track("Paisajes", "VIDEO");
+        let request = "Quiero aprender fotografía";
+
+        assert_eq!(prompt_score(&podcast, request), 9);
+        assert_eq!(prompt_score(&video, request), 0);
+    }
+
+    #[test]
+    fn viewing_prompt_prioritizes_video() {
+        let video = track("Cine documental", "VIDEO");
+        let podcast = track("Cine documental", "PODCAST");
+
+        assert!(
+            prompt_score(&video, "Quiero ver cine documental")
+                > prompt_score(&podcast, "Quiero ver cine documental")
+        );
+    }
 }

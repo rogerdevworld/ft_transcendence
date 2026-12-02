@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Bell,
   BookOpen,
   ChevronLeft,
   ChevronRight,
@@ -13,8 +12,8 @@ import {
   LayoutGrid,
   ListMusic,
   Maximize2,
+  MessageCircle,
   Mic2,
-  Moon,
   Music2,
   MoreHorizontal,
   Pause,
@@ -27,7 +26,6 @@ import {
   SkipForward,
   SlidersHorizontal,
   Sparkles,
-  Sun,
   Tv2,
   UsersRound,
   Volume2,
@@ -38,16 +36,21 @@ import { ImageWithFallback } from "@/app/components/figma/ImageWithFallback";
 import { ArtistPublicProfile } from "@/app/components/artist-public-profile";
 import { AccountMenu } from "@/app/components/account-menu";
 import { UserProfile } from "@/app/components/user-profile";
+import { NotificationInbox } from "@/app/components/notification-inbox";
+import { DiscoverPage } from "@/app/components/discover-page";
+import { DirectMessagesPanel } from "@/app/components/direct-messages-panel";
 import { startThemeTransition } from "@/lib/theme-transition";
 import {
   fetchAlbums,
   fetchCatalogTracks,
+  fetchMyFollowing,
   fetchMyPlaylists,
   fetchStudioReleases,
   getCurrentUser,
   recordTrackPlay,
   type AuthUser,
   type CatalogTrack,
+  type ArtistDirectoryItem,
   type StudioAlbum,
   type StudioRelease,
   type UserPlaylist,
@@ -381,7 +384,10 @@ function MediaApp() {
   const [liked, setLiked] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(true);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const [discoverOpen, setDiscoverOpen] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
   const [profileInitialSection, setProfileInitialSection] = useState<"profile" | "creator">("profile");
   const audioRef = useRef<HTMLAudioElement>(null);
   const pendingResumeRef = useRef<number | null>(
@@ -475,6 +481,7 @@ function MediaApp() {
 
   const selectFilter = (filter: string) => {
     setLibraryOpen(false);
+    setDiscoverOpen(false);
     setActiveFilter(filter);
     if (filter === "All" || matchesFilter(selected, filter)) return;
 
@@ -498,6 +505,7 @@ function MediaApp() {
   const chooseItem = (item: MediaItem) => {
     pendingResumeRef.current = null;
     setLibraryOpen(false);
+    setDiscoverOpen(false);
     setSelected(item);
     setDetailsOpen(true);
     setCurrentTime(0);
@@ -568,9 +576,20 @@ function MediaApp() {
     );
   };
   const openProfile = (section: "profile" | "creator") => {
+    setNotificationsOpen(false);
     setLibraryOpen(false);
+    setDiscoverOpen(false);
     setProfileInitialSection(section);
     setProfileOpen(true);
+  };
+
+  const toggleTheme = () => startThemeTransition(() => setDark((current) => !current));
+
+  const openDiscover = () => {
+    setProfileOpen(false);
+    setNotificationsOpen(false);
+    setLibraryOpen(false);
+    setDiscoverOpen(true);
   };
 
   return (
@@ -608,21 +627,21 @@ function MediaApp() {
 
           <div className="flex w-auto shrink-0 items-center justify-end gap-1 lg:w-[276px]">
             <IconButton
-              label={dark ? "Use light mode" : "Use dark mode"}
-              onClick={(event) =>
-                startThemeTransition(() => setDark((current) => !current), event)
-              }
+              label="Mensajes"
+              active={chatOpen}
+              onClick={() => setChatOpen((current) => !current)}
             >
-              {dark ? <Sun size={18} /> : <Moon size={18} />}
+              <MessageCircle size={19} />
             </IconButton>
-            <div className="hidden sm:block">
-              <IconButton label="Notifications">
-                <Bell size={18} />
-              </IconButton>
-            </div>
             <AccountMenu
               onOpenProfile={() => {
                 openProfile("profile");
+              }}
+              onOpenNotifications={() => {
+                setProfileOpen(false);
+                setLibraryOpen(false);
+                setDiscoverOpen(false);
+                setNotificationsOpen(true);
               }}
             />
           </div>
@@ -657,12 +676,14 @@ function MediaApp() {
               active={libraryOpen}
               onClick={() => {
                 setProfileOpen(false);
+                setNotificationsOpen(false);
+                setDiscoverOpen(false);
                 setLibraryOpen(true);
               }}
             >
               <Library size={20} />
             </IconButton>
-            <IconButton label="Discover" onClick={() => selectFilter("All")}>
+            <IconButton label="Discover" active={discoverOpen} onClick={openDiscover}>
               <Sparkles size={20} />
             </IconButton>
           </nav>
@@ -689,9 +710,15 @@ function MediaApp() {
               <UserProfile
                 initialSection={profileInitialSection}
                 onClose={() => setProfileOpen(false)}
+                darkMode={dark}
+                onToggleTheme={toggleTheme}
               />
+            ) : notificationsOpen ? (
+              <NotificationInbox onClose={() => setNotificationsOpen(false)} />
             ) : libraryOpen ? (
               <LibraryPage examples={items} onChoose={chooseItem} />
+            ) : discoverOpen ? (
+              <DiscoverPage onChoose={(track) => chooseItem(catalogTrackToMediaItem(track))} />
             ) : (
               <>
             <div className="mb-7 flex items-center gap-2 overflow-x-auto pb-1 [scrollbar-width:none]">
@@ -879,6 +906,8 @@ function MediaApp() {
             </button>
           </aside>
         )}
+
+        {chatOpen && <DirectMessagesPanel onClose={() => setChatOpen(false)} />}
 
         <footer className="fixed inset-x-0 bottom-0 z-40 grid h-[86px] grid-cols-[1fr_auto] items-center border-t border-border bg-background px-3 md:grid-cols-[1fr_1.4fr_1fr] md:px-5">
           <div className="flex min-w-0 items-center gap-3">
@@ -1131,6 +1160,7 @@ function LibraryPage({
   const [albums, setAlbums] = useState<StudioAlbum[]>([]);
   const [releases, setReleases] = useState<StudioRelease[]>([]);
   const [tracks, setTracks] = useState<CatalogTrack[]>([]);
+  const [following, setFollowing] = useState<ArtistDirectoryItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -1150,6 +1180,7 @@ function LibraryPage({
       setAlbums([]);
       setReleases([]);
       setTracks([]);
+      setFollowing([]);
       setError(null);
       setLoading(false);
       return;
@@ -1163,10 +1194,11 @@ function LibraryPage({
     async function loadPersonalContent() {
       setLoading(true);
       setError(null);
-      const [playlistResult, albumResult, releaseResult] = await Promise.allSettled([
+      const [playlistResult, albumResult, releaseResult, followingResult] = await Promise.allSettled([
         fetchMyPlaylists(),
         fetchAlbums(),
         canListReleases ? fetchStudioReleases() : Promise.resolve([]),
+        fetchMyFollowing(),
       ] as const);
 
       if (!active) return;
@@ -1197,6 +1229,13 @@ function LibraryPage({
       } else {
         setReleases([]);
         errors.push(errorMessage(releaseResult.reason));
+      }
+
+      if (followingResult.status === "fulfilled") {
+        setFollowing(followingResult.value);
+      } else {
+        setFollowing([]);
+        errors.push(errorMessage(followingResult.reason));
       }
 
       const trackIds = new Set(
@@ -1235,8 +1274,6 @@ function LibraryPage({
   const releaseItems = releases.map((release) => ({
     ...studioReleaseToMediaItem(release),
   }));
-  const exampleCreators = [...new Set(examples.map((item) => item.creator))].slice(0, 4);
-
   return (
     <div className="space-y-12">
       <header className="border-b border-border pb-6">
@@ -1407,26 +1444,44 @@ function LibraryPage({
       <section>
         <div className="mb-5">
           <p className="mb-1 font-[DM_Mono] text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
-            Ejemplos mientras conectamos el seguimiento al backend
+            Seguimiento guardado en tu cuenta
           </p>
           <h2 className="text-2xl font-semibold tracking-[-0.045em]">Creadores que sigues</h2>
         </div>
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          {exampleCreators.map((creator, index) => (
-            <article key={creator} className="flex items-center gap-3 rounded-lg border border-border bg-card p-4">
-              <div className="grid size-11 shrink-0 place-items-center rounded-full bg-secondary font-[DM_Mono] text-sm">
-                {creator.slice(0, 1).toUpperCase()}
-              </div>
-              <div className="min-w-0">
-                <h3 className="truncate text-sm font-semibold">{creator}</h3>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {index % 2 === 0 ? "Música y novedades" : "Nuevos lanzamientos"} · ejemplo
-                </p>
-              </div>
-              <UsersRound size={15} className="ml-auto shrink-0 text-muted-foreground" />
-            </article>
-          ))}
-        </div>
+        {!user ? (
+          <p className="rounded-lg border border-dashed border-border p-5 text-sm text-muted-foreground">
+            Inicia sesión para ver los artistas que sigues.
+          </p>
+        ) : following.length === 0 ? (
+          <p className="rounded-lg border border-dashed border-border p-5 text-sm text-muted-foreground">
+            Aún no sigues a ningún artista. Encuentra creadores en Discover.
+          </p>
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            {following.map((artist) => (
+              <a
+                key={artist.id}
+                href={`/${artist.slug}`}
+                className="flex items-center gap-3 rounded-lg border border-border bg-card p-4 transition hover:border-foreground"
+              >
+                <div className="grid size-11 shrink-0 place-items-center overflow-hidden rounded-full bg-secondary font-[DM_Mono] text-sm">
+                  {artist.images[0]?.url ? (
+                    <img src={artist.images[0].url} alt="" className="size-full object-cover" />
+                  ) : (
+                    artist.display_name.slice(0, 1).toUpperCase()
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <h3 className="truncate text-sm font-semibold">{artist.display_name}</h3>
+                  <p className="mt-1 truncate text-xs text-muted-foreground">
+                    {artist.creator_type} · {artist.followers_total} seguidores
+                  </p>
+                </div>
+                <UsersRound size={15} className="ml-auto shrink-0 text-muted-foreground" />
+              </a>
+            ))}
+          </div>
+        )}
       </section>
 
       <section>
@@ -1602,6 +1657,10 @@ export default function App() {
   const artistRoute = pathname.match(/^\/artists\/(\d+)\/?$/);
   if (artistRoute) {
     return <ArtistPublicProfile userId={Number(artistRoute[1])} />;
+  }
+  const artistSlugRoute = pathname.match(/^\/(.+-\d+)\/?$/);
+  if (artistSlugRoute) {
+    return <ArtistPublicProfile slug={artistSlugRoute[1]} />;
   }
   return <MediaApp />;
 }

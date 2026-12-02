@@ -29,11 +29,12 @@ import { navGroups } from '@/config/nav-config';
 import { useFilteredNavGroups } from '@/hooks/use-nav';
 import type { NavItem } from '@/types';
 import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
+import { usePathname } from 'next/navigation';
 import { apiFetch } from '@/lib/api-client';
 import { useEffect, useState } from 'react';
 import {
-  Bell,
+  CalendarDays,
+  Circle,
   ChevronDown,
   ChevronRight,
   CircleUserRound,
@@ -45,16 +46,24 @@ import {
   LayoutDashboard,
   LogIn,
   MessageSquare,
+  Music2,
   Package,
   Palette,
   Settings2,
   Sparkles,
+  Video,
   UsersRound,
+  Plus,
   type LucideIcon
 } from 'lucide-react';
 
 type UserImage = {
   url: string;
+};
+
+type SidebarNotification = {
+  kind: string;
+  read_at: string | null;
 };
 
 type CurrentUserData = {
@@ -78,19 +87,37 @@ const navigationIcons: Record<string, LucideIcon> = {
   palette: Palette,
   post: FileText,
   account: CircleUserRound,
-  notification: Bell,
   login: LogIn,
-  logo: Command
+  logo: Command,
+  music: Music2,
+  video: Video,
+  calendar: CalendarDays
 };
 
 export default function AppSidebar() {
   const pathname = usePathname();
-  const router = useRouter();
   const filteredGroups = useFilteredNavGroups(navGroups);
   const [user, setUser] = useState<CurrentUserData | null>(null);
+  const [unreadNotifications, setUnreadNotifications] = useState<SidebarNotification[]>([]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
+
+    let active = true;
+    const refreshNotifications = () => {
+      if (!localStorage.getItem('access_token')) {
+        setUnreadNotifications([]);
+        return;
+      }
+      apiFetch('/api/notifications')
+        .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`Notifications returned ${res.status}`))))
+        .then((items: SidebarNotification[]) => {
+          if (active) setUnreadNotifications(items.filter((item) => !item.read_at));
+        })
+        .catch((error: unknown) => {
+          if (active) console.error('Unable to load sidebar notifications:', error);
+        });
+    };
 
     const syncCachedUser = () => {
       const savedUser = localStorage.getItem('current_user');
@@ -106,7 +133,11 @@ export default function AppSidebar() {
       }
     };
     syncCachedUser();
+    refreshNotifications();
     window.addEventListener('auth-session-changed', syncCachedUser);
+    window.addEventListener('auth-session-changed', refreshNotifications);
+    window.addEventListener('notifications-updated', refreshNotifications);
+    const notificationInterval = window.setInterval(refreshNotifications, 45_000);
 
     const token = localStorage.getItem('access_token');
     if (token) {
@@ -121,12 +152,27 @@ export default function AppSidebar() {
         .catch(() => {});
     }
 
-    return () => window.removeEventListener('auth-session-changed', syncCachedUser);
+    return () => {
+      active = false;
+      window.clearInterval(notificationInterval);
+      window.removeEventListener('auth-session-changed', syncCachedUser);
+      window.removeEventListener('auth-session-changed', refreshNotifications);
+      window.removeEventListener('notifications-updated', refreshNotifications);
+    };
   }, []);
 
   const avatarUrl = user?.images?.[0]?.url;
   const headerTitle = user?.display_name || user?.email || 'Dashboard';
   const fallbackLetter = headerTitle.charAt(0).toUpperCase();
+  const notificationTone = unreadNotifications.some((item) =>
+    item.kind === 'APPROVAL_REQUIRED' || item.kind === 'APPROVAL_REJECTED'
+  )
+    ? 'bg-[var(--notification-approval)]'
+    : unreadNotifications.some((item) => item.kind === 'MESSAGE')
+      ? 'bg-[var(--notification-message)]'
+      : unreadNotifications.length > 0
+        ? 'bg-[var(--notification-success)]'
+        : null;
 
   return (
     <Sidebar collapsible='icon'>
@@ -135,7 +181,7 @@ export default function AppSidebar() {
           <SidebarMenuItem>
             <SidebarMenuButton
               size='lg'
-              render={<Link href='/overview' aria-label={headerTitle} />}
+              render={<Link href='/' aria-label={headerTitle} />}
               tooltip={headerTitle}
               className='group-data-[collapsible=icon]:size-10! group-data-[collapsible=icon]:mx-auto! group-data-[collapsible=icon]:justify-center! group-data-[collapsible=icon]:rounded-full! group-data-[collapsible=icon]:p-0!'
             >
@@ -175,6 +221,16 @@ export default function AppSidebar() {
       <SidebarFooter>
         <SidebarMenu>
           <SidebarMenuItem>
+            <SidebarMenuButton
+              render={<Link href='/calendar?new=1' aria-label='Añadir evento' />}
+              tooltip='Añadir evento'
+              className='group-data-[collapsible=icon]:size-10! group-data-[collapsible=icon]:mx-auto! group-data-[collapsible=icon]:justify-center! group-data-[collapsible=icon]:rounded-full! group-data-[collapsible=icon]:p-0!'
+            >
+              <Plus className='!size-5 shrink-0' strokeWidth={1.75} />
+              <span className='group-data-[collapsible=icon]:hidden'>Añadir evento</span>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+          <SidebarMenuItem>
             <DropdownMenu>
               <DropdownMenuTrigger
                 render={
@@ -185,7 +241,19 @@ export default function AppSidebar() {
                   />
                 }
               >
-                <CircleUserRound className='!size-5 shrink-0' strokeWidth={1.75} />
+                <span className='relative grid size-8 shrink-0 place-items-center overflow-hidden rounded-full bg-sidebar-accent'>
+                  {avatarUrl ? (
+                    <img src={avatarUrl} alt='' className='size-full object-cover' />
+                  ) : (
+                    <span className='text-xs font-semibold'>{fallbackLetter}</span>
+                  )}
+                  {notificationTone && (
+                    <span
+                      aria-label={`${unreadNotifications.length} notifications pending`}
+                      className={`absolute top-0 right-0 size-2.5 rounded-full ring-2 ring-sidebar ${notificationTone}`}
+                    />
+                  )}
+                </span>
                 <span className='truncate group-data-[collapsible=icon]:hidden'>
                   {user?.display_name || user?.email || 'Account'}
                 </span>
@@ -225,9 +293,20 @@ export default function AppSidebar() {
                     <Settings2 className='mr-2 size-4' strokeWidth={1.75} />
                     Account settings
                   </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => router.push('/notifications')}>
-                    <Bell className='mr-2 size-4' strokeWidth={1.75} />
+                  <DropdownMenuItem render={<Link href='/notifications' aria-label='Notifications' />}>
+                    <Circle className={`mr-2 size-4 ${notificationTone ?? 'text-muted-foreground'}`} strokeWidth={2.5} />
                     Notifications
+                    {unreadNotifications.length > 0 && (
+                      <span className='ml-auto text-xs text-white/55'>{unreadNotifications.length}</span>
+                    )}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem render={<Link href='/chat' aria-label='Chat' />}>
+                    <MessageSquare className='mr-2 size-4' strokeWidth={1.75} />
+                    Chat
+                  </DropdownMenuItem>
+                  <DropdownMenuItem render={<Link href='/calendar' aria-label='Calendar' />}>
+                    <CalendarDays className='mr-2 size-4' strokeWidth={1.75} />
+                    Calendar
                   </DropdownMenuItem>
                 </DropdownMenuGroup>
               </DropdownMenuContent>

@@ -23,77 +23,70 @@ const initialColumns: Record<string, Task[]> = {
   backlog: [
     {
       id: '1',
-      title: 'Migrate to Stripe billing API',
+      title: 'Añadir recordatorios antes de los eventos',
       priority: 'high',
-      assignee: 'Sarah Chen',
-      dueDate: '2026-04-08'
+      description: 'Enviar avisos a asistentes y artistas antes de cada concierto aprobado.',
+      dueDate: '2026-12-18'
     },
     {
       id: '2',
-      title: 'Add CSV export to reports',
+      title: 'Sincronizar notificaciones en tiempo real',
       priority: 'medium',
-      assignee: 'Marcus Rivera',
-      dueDate: '2026-04-12'
+      description: 'Evaluar WebSocket o Server-Sent Events para reducir el sondeo periódico.',
+      dueDate: '2027-01-15'
     },
     {
       id: '3',
-      title: 'Update onboarding flow copy',
+      title: 'Exportar informes de analítica',
       priority: 'low',
-      assignee: 'Priya Sharma',
-      dueDate: '2026-04-15'
+      description: 'Permitir descargar métricas y series temporales en CSV.',
+      dueDate: '2027-01-30'
     },
     {
       id: '9',
-      title: 'Audit RBAC permissions',
-      priority: 'medium',
-      assignee: 'Jordan Kim',
-      dueDate: '2026-04-10'
+      title: 'Ampliar filtros del calendario administrativo',
+      priority: 'low',
+      description: 'Filtrar eventos por artista, categoría y estado de moderación.',
+      dueDate: '2027-02-10'
     }
   ],
   inProgress: [
     {
       id: '4',
-      title: 'Refactor notification service',
+      title: 'Verificar migraciones y flujo de moderación',
       priority: 'high',
-      assignee: 'Alex Turner',
-      dueDate: '2026-04-03'
+      description: 'Probar creación, aprobación y visibilidad de eventos y notificaciones con MariaDB.',
+      dueDate: '2026-12-10'
     },
     {
       id: '5',
-      title: 'Build team invitation flow',
-      priority: 'medium',
-      assignee: 'Emily Nakamura',
-      dueDate: '2026-04-06'
-    },
-    {
-      id: '10',
-      title: 'Fix timezone handling in scheduler',
+      title: 'Completar documentación funcional y de API',
       priority: 'high',
-      assignee: 'Sarah Chen',
-      dueDate: '2026-04-04'
+      description: 'Documentar roles, aprobaciones, calendario, notificaciones y endpoints.',
+      dueDate: '2026-12-12'
     }
   ],
   done: [
     {
       id: '6',
-      title: 'SSO integration with Okta',
+      title: 'Crear perfiles públicos y categorías de creador',
       priority: 'high',
-      assignee: 'Jordan Kim',
-      dueDate: '2026-03-22'
+      description: 'Perfiles para cantantes, músicos, comediantes, actores y otros creadores.',
+      dueDate: '2026-12-01'
     },
     {
       id: '7',
-      title: 'Dashboard analytics charts',
+      title: 'Añadir calendario de eventos con moderación',
       priority: 'medium',
-      assignee: 'Marcus Rivera',
-      dueDate: '2026-03-20'
+      description: 'Los eventos de artistas requieren aprobación administrativa.',
+      dueDate: '2026-12-02'
     },
     {
       id: '8',
-      title: 'Webhook retry mechanism',
+      title: 'Añadir centro de notificaciones persistente',
       priority: 'low',
-      assignee: 'Alex Turner',
-      dueDate: '2026-03-18'
+      description: 'Notificar aprobaciones, mensajes y actividad relevante de soporte.',
+      dueDate: '2026-12-02'
     }
   ]
 };

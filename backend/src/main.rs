@@ -4,14 +4,13 @@ mod entities;
 mod error;
 mod features;
 mod routes;
+mod seed;
 mod state;
 
 use crate::features::auth;
 use axum::Router;
 use migration::Migrator;
-use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Database, DatabaseConnection, EntityTrait, QueryFilter, Set,
-};
+use sea_orm::Database;
 use sea_orm_migration::prelude::MigratorTrait;
 use tokio::net::TcpListener;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
@@ -60,24 +59,16 @@ async fn main() {
                 std::process::exit(1);
             }
         };
-        if let Err(err) = seed_demo_data(&db, &password).await {
+        if let Err(err) = seed::seed_demo_data(&db, &password).await {
             tracing::error!("No se pudieron crear los datos demo: {}", err);
             std::process::exit(1);
         }
-        tracing::info!("Usuarios y canciones demo creados o ya existentes");
+        tracing::info!("Datos demo de toda la plataforma creados o actualizados");
         return;
     }
 
     let addr = config.bind_addr();
     // let config = Config::from_env().expect("Error cargando configuración");
-
-    let db = Database::connect(&config.database_url)
-        .await
-        .expect("Error conectando a MariaDB");
-
-    Migrator::up(&db, None)
-        .await
-        .expect("Error ejecutando migraciones");
 
     let redis_client =
         redis::Client::open(config.redis_url.as_str()).expect("URL de Redis inválida");
@@ -95,6 +86,7 @@ async fn main() {
         .merge(crate::features::analytics::routes::routes())
         .merge(crate::features::dm::routes::routes())
         .merge(crate::features::users::routes::routes())
+        .merge(crate::features::artists::routes::routes())
         .merge(crate::features::music_rooms::routes::routes())
         .merge(crate::features::media_delivery::routes::routes())
         .merge(crate::features::tracks::routes::routes())
@@ -102,6 +94,9 @@ async fn main() {
         .merge(crate::features::albums::routes::routes())
         .merge(crate::features::uploads::routes::routes())
         .merge(crate::features::studio::routes::routes())
+        .merge(crate::features::tickets::routes::routes())
+        .merge(crate::features::notifications::routes::routes())
+        .merge(crate::features::events::routes::routes())
         .merge(crate::features::admin::routes::routes())
         .merge(crate::features::spotify::routers::routes())
         .merge(crate::features::webrtc_signaling::routes::routes())
@@ -124,93 +119,4 @@ async fn main() {
         tracing::error!("Fallo crítico en el servidor: {}", err);
         std::process::exit(1);
     }
-}
-
-async fn seed_demo_data(db: &DatabaseConnection, password: &str) -> Result<(), sea_orm::DbErr> {
-    use crate::entities::{track, user};
-
-    let demo_users = [
-        (
-            "demo.listener1@example.com",
-            "Demo Listener One",
-            "listener",
-            "NONE",
-        ),
-        (
-            "demo.listener2@example.com",
-            "Demo Listener Two",
-            "listener",
-            "NONE",
-        ),
-        (
-            "demo.artist@example.com",
-            "Demo Artist",
-            "artist",
-            "APPROVED",
-        ),
-    ];
-    let mut artist_id = None;
-    for (email, display_name, role, application_status) in demo_users {
-        let existing = user::Entity::find()
-            .filter(user::Column::Email.eq(email))
-            .one(db)
-            .await?;
-        let model = if let Some(existing) = existing {
-            existing
-        } else {
-            user::ActiveModel {
-                email: Set(email.to_string()),
-                password_hash: Set(Some(password.trim().to_string())),
-                display_name: Set(display_name.to_string()),
-                role: Set(role.to_string()),
-                subscription_plan: Set("FREE".to_string()),
-                artist_application_status: Set(application_status.to_string()),
-                ..Default::default()
-            }
-            .insert(db)
-            .await?
-        };
-        if role == "artist" {
-            artist_id = Some(model.id);
-        }
-    }
-
-    let artist_id = artist_id
-        .ok_or_else(|| sea_orm::DbErr::Custom("No se creó el usuario artista demo".to_string()))?;
-    let demo_tracks = [
-        ("Afterglow Station", "AUDIO", 214),
-        ("Paper Moons", "AUDIO", 189),
-        ("Night Bus Stories", "PODCAST", 1320),
-        ("Red Horizon Session", "VIDEO", 305),
-    ];
-    for (title, media_kind, duration_secs) in demo_tracks {
-        let existing = track::Entity::find()
-            .filter(track::Column::OwnerId.eq(artist_id))
-            .filter(track::Column::Title.eq(title))
-            .one(db)
-            .await?;
-        if existing.is_some() {
-            continue;
-        }
-        track::ActiveModel {
-            title: Set(title.to_string()),
-            artist: Set("Demo Artist".to_string()),
-            album_id: Set(None),
-            media_kind: Set(media_kind.to_string()),
-            source_kind: Set("LOCAL".to_string()),
-            status: Set("PUBLISHED".to_string()),
-            owner_id: Set(Some(artist_id)),
-            external_source: Set(None),
-            external_id: Set(None),
-            duration_secs: Set(duration_secs),
-            is_ad: Set(false),
-            images: Set(None),
-            lyrics_json: Set(None),
-            ..Default::default()
-        }
-        .insert(db)
-        .await?;
-    }
-
-    Ok(())
 }

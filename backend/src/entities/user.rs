@@ -19,6 +19,7 @@ pub struct Model {
     pub banner_image: Option<String>,
     pub artist_application_status: String,
     pub artist_application_message: Option<String>,
+    pub creator_type: String,
     pub created_at: DateTimeWithTimeZone,
     #[sea_orm(unique)]
     pub google_id: Option<String>,

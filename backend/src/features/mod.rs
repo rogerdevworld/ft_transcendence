@@ -1,12 +1,15 @@
 pub mod admin;
 pub mod albums;
 pub mod analytics;
+pub mod artists;
 pub mod auth;
 pub mod catalog;
 pub mod dm;
+pub mod events;
 pub mod ia;
 pub mod media_delivery;
 pub mod music_rooms;
+pub mod notifications;
 pub mod playlist;
 pub mod spotify;
 pub mod studio;

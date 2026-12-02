@@ -13,6 +13,7 @@ use sea_orm::{ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter
 use crate::{
     error::AppError,
     features::{
+        analytics::handlers::record_activity,
         catalog::{
             authz::{CurrentUser, ensure_owner_or_admin},
             dto::UserRole,
@@ -255,10 +256,11 @@ pub async fn room_ws_handler(
     current_user: CurrentUser,
 ) -> Result<impl IntoResponse, AppError> {
     ensure_room_access(&state.db, room_id, &current_user).await?;
-    Ok(ws.on_upgrade(move |socket| handle_socket(socket, room_id, state)))
+    let user_id = current_user.id;
+    Ok(ws.on_upgrade(move |socket| handle_socket(socket, room_id, user_id, state)))
 }
 
-async fn handle_socket(socket: WebSocket, room_id: i64, mut state: AppState) {
+async fn handle_socket(socket: WebSocket, room_id: i64, user_id: i32, mut state: AppState) {
     let mut rx = state.ws_hub.subscribe(room_id);
     let (mut ws_sender, mut ws_receiver) = socket.split();
 
@@ -281,6 +283,19 @@ async fn handle_socket(socket: WebSocket, room_id: i64, mut state: AppState) {
         }
     }
 
+    state.ws_hub.member_joined(room_id, user_id);
+    if let Err(error) = record_activity(
+        &state.db,
+        "LIVE_JOIN",
+        None,
+        Some("JOIN"),
+        Some(user_id),
+        None,
+    )
+    .await
+    {
+        tracing::warn!(room_id, user_id, %error, "No se pudo registrar la entrada a la sala live");
+    }
     state
         .ws_hub
         .publish(room_id, RoomWsEvent::MemberJoined { room_id });
@@ -310,6 +325,19 @@ async fn handle_socket(socket: WebSocket, room_id: i64, mut state: AppState) {
         _ = (&mut recv_task) => send_task.abort(),
     }
 
+    state.ws_hub.member_left(room_id, user_id);
+    if let Err(error) = record_activity(
+        &state.db,
+        "LIVE_LEAVE",
+        None,
+        Some("LEAVE"),
+        Some(user_id),
+        None,
+    )
+    .await
+    {
+        tracing::warn!(room_id, user_id, %error, "No se pudo registrar la salida de la sala live");
+    }
     state
         .ws_hub
         .publish(room_id, RoomWsEvent::MemberLeft { room_id });

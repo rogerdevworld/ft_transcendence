@@ -1,5 +1,6 @@
 import KBar from '@/components/kbar';
 import AppSidebar from '@/components/layout/app-sidebar';
+import { AiChatDock } from '@/components/layout/ai-chat-dock';
 import Header from '@/components/layout/header';
 import { InfoSidebar } from '@/components/layout/info-sidebar';
 import { InfobarProvider } from '@/components/ui/infobar';
@@ -72,6 +73,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
             <InfoSidebar side='right' />
           </InfobarProvider>
         </SidebarInset>
+        <AiChatDock />
       </SidebarProvider>
     </KBar>
   );

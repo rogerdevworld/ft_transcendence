@@ -5,6 +5,7 @@ import { BadgeCheck, CircleUserRound, Settings2, UserRound } from 'lucide-react'
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { apiFetch } from '@/lib/api-client';
+import { ThemeModeToggle } from '@/components/themes/theme-mode-toggle';
 
 type AccountProfile = {
   id: number;
@@ -287,6 +288,13 @@ export function AccountSettings() {
                   <span className='text-sm font-medium'>{value}</span>
                 </div>
               ))}
+              <div className='flex items-center justify-between gap-4 p-4'>
+                <div>
+                  <h3 className='text-sm font-medium'>Apariencia</h3>
+                  <p className='mt-1 text-xs text-white/55'>Cambia entre el tema claro y oscuro.</p>
+                </div>
+                <ThemeModeToggle />
+              </div>
             </div>
           </section>
         ) : null}

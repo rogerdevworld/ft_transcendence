@@ -107,6 +107,19 @@ pub async fn send_message(
 
     let inserted = new_msg.insert(&state.db).await?;
     let resp = to_dm_response(inserted);
+    crate::features::notifications::service::notify_user(
+        &state.db,
+        receiver_id,
+        "MESSAGE",
+        "Nuevo mensaje",
+        &format!(
+            "Tienes un nuevo mensaje: {}",
+            body.chars().take(120).collect::<String>()
+        ),
+        Some("MESSAGE"),
+        Some(resp.id),
+    )
+    .await?;
 
     if let Ok(encoded) = serde_json::to_string(&resp) {
         state

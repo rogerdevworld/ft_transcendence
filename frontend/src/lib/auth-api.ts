@@ -9,7 +9,32 @@ export interface AuthUser {
   artist_bio?: string | null;
   banner_image?: string | null;
   artist_application_status?: "NONE" | "PENDING" | "APPROVED" | "REJECTED";
+  creator_type?: string;
 }
+
+export type CreatorEvent = {
+  id: number;
+  owner_id: number;
+  title: string;
+  description: string | null;
+  event_type: string;
+  venue: string;
+  starts_at: string;
+  ends_at: string;
+  status: "PENDING" | "APPROVED" | "REJECTED";
+  moderation_note: string | null;
+};
+
+export type AppNotification = {
+  id: number;
+  kind: string;
+  title: string;
+  body: string;
+  resource_type: string | null;
+  resource_id: number | null;
+  read_at: string | null;
+  created_at: string;
+};
 
 export interface StudioRelease {
   id: number;
@@ -67,12 +92,46 @@ export interface ArtistApplication {
 
 export interface ArtistPublicProfile {
   id: number;
+  slug: string;
   display_name: string;
   artist_bio: string | null;
   banner_image: string | null;
   images: NonNullable<AuthUser["images"]>;
   country: string | null;
+  creator_type: string;
+  followers_total: number;
+  is_verified: boolean;
   releases: CatalogTrack[];
+}
+
+export interface ArtistDirectoryItem {
+  id: number;
+  slug: string;
+  display_name: string;
+  artist_bio: string | null;
+  banner_image: string | null;
+  images: NonNullable<AuthUser["images"]>;
+  country: string | null;
+  creator_type: string;
+  followers_total: number;
+  is_verified: boolean;
+}
+
+export interface DirectMessage {
+  id: number;
+  sender_id: number;
+  receiver_id: number;
+  body: string;
+  read_at: string | null;
+  created_at: string;
+}
+
+export interface AiRecommendation {
+  id: number | string;
+  title: string;
+  artist?: string;
+  media_kind?: StudioRelease["media_kind"];
+  score: number;
 }
 
 export interface AdminReviewTrack {
@@ -113,6 +172,7 @@ export interface UpdateProfilePayload {
   images?: AuthUser["images"];
   artist_bio?: string;
   banner_image?: string;
+  creator_type?: string;
 }
 
 interface LoginChallenge {
@@ -286,10 +346,10 @@ export async function updateMyProfile(
   return (await response.json()) as AuthUser;
 }
 
-export async function applyForArtist(message: string): Promise<AuthUser> {
+export async function applyForArtist(message: string, creatorType: string): Promise<AuthUser> {
   const response = await authenticatedFetch("/api/users/me/artist-application", {
     method: "POST",
-    body: JSON.stringify({ message }),
+    body: JSON.stringify({ message, creator_type: creatorType }),
   });
   return (await response.json()) as AuthUser;
 }
@@ -302,6 +362,136 @@ export async function fetchPublicArtistProfile(
     throw await responseError(response, "No se pudo cargar el perfil del artista.");
   }
   return (await response.json()) as ArtistPublicProfile;
+}
+
+export async function fetchPublicArtistBySlug(slug: string): Promise<ArtistPublicProfile> {
+  const response = await fetch(`/api/artists/slug/${encodeURIComponent(slug)}`);
+  if (!response.ok) {
+    throw await responseError(response, "No se pudo cargar el perfil del artista.");
+  }
+  return (await response.json()) as ArtistPublicProfile;
+}
+
+export async function fetchArtistDirectory(query = ""): Promise<ArtistDirectoryItem[]> {
+  const params = new URLSearchParams();
+  if (query.trim()) params.set("q", query.trim());
+  const response = await fetch(`/api/artists${params.size ? `?${params}` : ""}`);
+  if (!response.ok) {
+    throw await responseError(response, "No se pudieron buscar artistas.");
+  }
+  return (await response.json()) as ArtistDirectoryItem[];
+}
+
+export async function fetchMyFollowing(): Promise<ArtistDirectoryItem[]> {
+  const response = await authenticatedFetch("/api/users/me/following");
+  return (await response.json()) as ArtistDirectoryItem[];
+}
+
+export async function followArtist(artistId: number): Promise<void> {
+  await authenticatedFetch(`/api/artists/${artistId}/follow`, { method: "POST" });
+}
+
+export async function unfollowArtist(artistId: number): Promise<void> {
+  await authenticatedFetch(`/api/artists/${artistId}/follow`, { method: "DELETE" });
+}
+
+export async function fetchConversation(
+  userId: number,
+  withUserId: number,
+): Promise<DirectMessage[]> {
+  const params = new URLSearchParams({ with_user_id: String(withUserId) });
+  const response = await authenticatedFetch(`/api/dm/${userId}?${params}`);
+  return (await response.json()) as DirectMessage[];
+}
+
+export async function sendDirectMessage(
+  senderId: number,
+  receiverId: number,
+  body: string,
+): Promise<DirectMessage> {
+  const response = await authenticatedFetch(`/api/dm/${receiverId}`, {
+    method: "POST",
+    body: JSON.stringify({ sender_id: senderId, body }),
+  });
+  return (await response.json()) as DirectMessage;
+}
+
+export async function askDiscoverAssistant(question: string): Promise<{
+  answer: string;
+  sources: { id: string; title: string; score: number }[];
+}> {
+  const response = await fetch("/api/ai/rag/query", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ question, top_k: 3, category: "discover" }),
+  });
+  if (!response.ok) {
+    throw await responseError(response, "No se pudo consultar al asistente.");
+  }
+  return (await response.json()) as {
+    answer: string;
+    sources: { id: string; title: string; score: number }[];
+  };
+}
+
+export async function fetchPromptRecommendations(
+  requestText: string,
+  limit = 8,
+): Promise<AiRecommendation[]> {
+  const headers = new Headers({ "Content-Type": "application/json" });
+  const token = getAccessToken();
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  const response = await fetch("/api/ai/recommendations", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ request_text: requestText, limit }),
+  });
+  if (!response.ok) {
+    throw await responseError(response, "No se pudieron generar recomendaciones.");
+  }
+  const payload = (await response.json()) as { recommendations?: AiRecommendation[] };
+  return payload.recommendations ?? [];
+}
+
+export async function fetchMyEvents(): Promise<CreatorEvent[]> {
+  const response = await authenticatedFetch("/api/events/mine");
+  return (await response.json()) as CreatorEvent[];
+}
+
+export async function fetchPublicArtistEvents(userId: string | number): Promise<CreatorEvent[]> {
+  const response = await fetch(`/api/artists/${encodeURIComponent(userId)}/events`);
+  if (!response.ok) {
+    throw await responseError(response, "No se pudieron cargar los eventos del artista.");
+  }
+  return (await response.json()) as CreatorEvent[];
+}
+
+export async function createCreatorEvent(payload: {
+  title: string;
+  description: string;
+  event_type: string;
+  venue: string;
+  starts_at: string;
+  ends_at: string;
+}): Promise<CreatorEvent> {
+  const response = await authenticatedFetch("/api/events", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+  return (await response.json()) as CreatorEvent;
+}
+
+export async function fetchMyNotifications(): Promise<AppNotification[]> {
+  const response = await authenticatedFetch("/api/notifications");
+  return (await response.json()) as AppNotification[];
+}
+
+export async function markNotificationRead(notificationId: number): Promise<void> {
+  await authenticatedFetch(`/api/notifications/${notificationId}/read`, { method: "POST" });
+}
+
+export async function markAllNotificationsRead(): Promise<void> {
+  await authenticatedFetch("/api/notifications/read-all", { method: "POST" });
 }
 
 export async function fetchAdminArtistApplications(): Promise<ArtistApplication[]> {

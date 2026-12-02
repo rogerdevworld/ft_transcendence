@@ -1,5 +1,5 @@
-import { redirect } from 'next/navigation';
+import PlatformAdminPage from '@/features/platform-admin/platform-admin-page';
 
-export default async function Dashboard() {
-  redirect('/dashboard');
+export default function Dashboard() {
+  return <PlatformAdminPage section='overview' />;
 }

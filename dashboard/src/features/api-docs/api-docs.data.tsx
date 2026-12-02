@@ -13,6 +13,8 @@ export type ApiModule =
   | "auth"
   | "dm"
   | "tickets"
+  | "notifications"
+  | "events"
   | "webrtc"
   | "ai"
   | "spotify";
@@ -80,7 +82,8 @@ export const AUTH_FLOW_DOC = {
 /**
  * Microservicio local de IA (`ai-service` en red `music_rooms_net`, proxy desde `backend` en `/api/ai/*`):
  * - Embeddings y RAG: `nomic-embed-text` para vectores y similitud coseno; `qwen3.5:4b` en Ollama para generar respuestas.
- * - Recomendaciones musicales: ordena pistas candidatas según géneros, etiquetas y artistas/pistas afines.
+ * - Recomendaciones para Discover: puntúa el catálogo publicado según la intención del prompt,
+ *   formato solicitado y artistas seguidos cuando la persona está autenticada.
  * - Voz a texto y traducción: convierte audio con `ffmpeg` (WAV mono 16 kHz), transcribe con `whisper.cpp` (`whisper-cli`) y opcionalmente traduce con `qwen3.5:4b`.
  */
 export const AI_SERVICE_DOC = {
@@ -97,10 +100,10 @@ export const AI_SERVICE_DOC = {
         "Genera embeddings con nomic-embed-text, recupera los top_k fragmentos por similitud coseno y redacta la respuesta con qwen3.5:4b.",
     },
     {
-      name: "Music Recommendations",
+      name: "Discover Recommendations",
       endpoints: ["GET /api/ai/recommendations", "POST /api/ai/recommendations"],
       detail:
-        "Puntúa pistas candidatas según preferencias de género, etiquetas y artistas/pistas seguidas.",
+        "POST acepta request_text y puntúa contenidos publicados por coincidencia temática, intención de aprender/escuchar/ver y artistas seguidos si hay sesión.",
     },
     {
       name: "Audio Transcription & Translation",
@@ -278,9 +281,9 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     module: "tracks",
     method: "POST",
     path: "/api/tracks/{id}/plays",
-    summary: "Registrar una escucha",
-    description: "Registra una reproducción de una canción publicada asociada al usuario autenticado; alimenta las gráficas y rankings.",
-    authRequired: true,
+    summary: "Registrar una reproducción",
+    description: "Registra una reproducción de contenido publicado. Los vídeos cuentan como visualizaciones; el resto como escuchas. La sesión es opcional.",
+    authRequired: false,
     sampleResponse: { status: 204 },
   },
 
@@ -511,6 +514,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       country: "ES",
       images: [],
       artist_application_status: "NONE",
+      creator_type: "MUSICIAN",
       artist_bio: null,
       banner_image: null,
     },
@@ -532,7 +536,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     path: "/api/users/{id}",
     summary: "Actualizar perfil de usuario",
     description:
-      "Permite actualizar datos personales. Solo un artista aprobado puede editar su biografía y banner público; solo ADMIN puede cambiar el plan.",
+      "Permite actualizar datos personales. Solo un artista aprobado o ADMIN puede editar la categoría, biografía y banner público; solo ADMIN puede cambiar el plan.",
     authRequired: true,
     sampleBody: { display_name: "DJ Nova", country: "ES", images: [] },
     sampleResponse: {
@@ -561,10 +565,10 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     method: "POST",
     path: "/api/users/me/artist-application",
     summary: "Solicitar aprobación como artista",
-    description: "Un usuario LISTENER envía una presentación de 20 a 2000 caracteres. ADMIN debe aprobar la solicitud antes de que pueda publicar.",
+    description: "Un usuario LISTENER envía una presentación de 20 a 2000 caracteres y su categoría (`SINGER`, `MUSICIAN`, `COMEDIAN`, `ACTOR`, `FILMMAKER`, `DANCER`, `PODCASTER`, `CREATOR` o `OTHER`). ADMIN debe aprobar la solicitud antes de que pueda publicar.",
     authRequired: true,
-    sampleBody: { message: "Soy productor musical y quiero publicar mis lanzamientos..." },
-    sampleResponse: { role: "LISTENER", artist_application_status: "PENDING" },
+    sampleBody: { creator_type: "SINGER", message: "Soy cantante y quiero publicar mis lanzamientos..." },
+    sampleResponse: { role: "LISTENER", creator_type: "SINGER", artist_application_status: "PENDING" },
   },
   {
     id: "users-create",
@@ -613,6 +617,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     sampleResponse: {
       id: 7,
       display_name: "Kairo Wave",
+      creator_type: "MUSICIAN",
       artist_bio: "Productor musical.",
       banner_image: "/api/uploads/images/banner.webp",
       releases: [],
@@ -845,10 +850,9 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     path: "/api/tickets",
     summary: "Crear ticket de soporte o bug",
     description:
-      "Crea un ticket (opcionalmente vinculado a `track_id` o `album_id`) y guarda su mensaje inicial.",
+      "Crea un ticket para el usuario autenticado (opcionalmente vinculado a `track_id` o `album_id`) y guarda su mensaje inicial.",
     authRequired: true,
     sampleBody: {
-      user_id: 1,
       track_id: 4,
       subject: "Corte de audio en minuto 1:20",
       category: "MUSIC_ISSUE",
@@ -870,7 +874,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     path: "/api/tickets",
     summary: "Listar tickets con filtros",
     description:
-      "Lista tickets filtrables por `user_id`, `status`, `track_id` o `album_id` junto con sus mensajes.",
+      "Devuelve tickets del usuario autenticado; ADMIN puede ver todos y filtrar por `user_id`, `status`, `track_id` o `album_id`.",
     authRequired: true,
     sampleResponse: {
       id: 1,
@@ -885,7 +889,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     method: "GET",
     path: "/api/tickets/{id}",
     summary: "Obtener ticket y su mini chat",
-    description: "Devuelve el ticket y todo el hilo de mensajes (`USER`, `BOT`, `ADMIN`).",
+    description: "Devuelve el ticket y su hilo. Solo el usuario propietario o ADMIN puede consultarlo.",
     authRequired: true,
     sampleResponse: {
       id: 1,
@@ -905,11 +909,9 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     path: "/api/tickets/{id}/messages",
     summary: "Enviar mensaje en el mini chat del ticket (con bot de primera línea)",
     description:
-      "Guarda el mensaje en el hilo del ticket; si escribe `USER` en estado `OPEN` o `BOT_ANSWERED`, el bot responde en primera instancia (o escala a `NEEDS_ADMIN`) y notifica por `DmHub`.",
+      "Guarda el mensaje en el hilo. El rol e ID del emisor se derivan de la sesión; si responde el propietario en estado `OPEN` o `BOT_ANSWERED`, el bot responde o escala a `NEEDS_ADMIN`.",
     authRequired: true,
     sampleBody: {
-      sender_id: 1,
-      sender_role: "USER",
       body: "No me sirve, necesito que lo revise un admin",
     },
     sampleResponse: {
@@ -928,10 +930,116 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     path: "/api/tickets/{id}",
     summary: "Actualizar estado o asignar admin a un ticket",
     description:
-      "Permite cambiar el estado (`OPEN`, `BOT_ANSWERED`, `NEEDS_ADMIN`, `IN_PROGRESS`, `RESOLVED`, `CLOSED`) y asignar `assigned_admin_id`.",
+      "Solo ADMIN puede cambiar el estado (`OPEN`, `BOT_ANSWERED`, `NEEDS_ADMIN`, `IN_PROGRESS`, `RESOLVED`, `CLOSED`) y asignar `assigned_admin_id`.",
     authRequired: true,
     sampleBody: { status: "RESOLVED", assigned_admin_id: 9 },
     sampleResponse: { id: 1, status: "RESOLVED", assigned_admin_id: 9 },
+  },
+
+  // NOTIFICATIONS
+  {
+    id: "notifications-list",
+    module: "notifications",
+    method: "GET",
+    path: "/api/notifications",
+    summary: "Listar notificaciones propias",
+    description: "Devuelve las notificaciones del usuario autenticado, ordenadas por fecha. Cada notificación incluye tipo, mensaje, recurso relacionado y estado de lectura.",
+    authRequired: true,
+    sampleResponse: [
+      { id: 12, kind: "APPROVAL", title: "Contenido aprobado", body: "Tu publicación ya está disponible.", resource_type: "TRACK", resource_id: 4, read_at: null, created_at: "2026-12-01T10:00:00Z" },
+    ],
+  },
+  {
+    id: "notifications-mark-read",
+    module: "notifications",
+    method: "POST",
+    path: "/api/notifications/{id}/read",
+    summary: "Marcar notificación como leída",
+    description: "Marca como leída una notificación que pertenece al usuario autenticado.",
+    authRequired: true,
+    sampleResponse: { id: 12, read_at: "2026-12-01T10:05:00Z" },
+  },
+  {
+    id: "notifications-mark-all-read",
+    module: "notifications",
+    method: "POST",
+    path: "/api/notifications/read-all",
+    summary: "Marcar todas las notificaciones como leídas",
+    description: "Marca como leídas todas las notificaciones pendientes del usuario autenticado.",
+    authRequired: true,
+    sampleResponse: { updated: 3 },
+  },
+
+  // CREATOR EVENTS
+  {
+    id: "events-list-public",
+    module: "events",
+    method: "GET",
+    path: "/api/events",
+    summary: "Listar eventos aprobados",
+    description: "Devuelve eventos públicos aprobados. Los eventos pendientes o rechazados no se muestran aquí.",
+    authRequired: false,
+    sampleResponse: [
+      { id: 5, owner_id: 7, title: "Gira de invierno", event_type: "CONCERT", venue: "Madrid", starts_at: "2026-12-12T20:00:00Z", ends_at: "2026-12-12T23:00:00Z", status: "APPROVED" },
+    ],
+  },
+  {
+    id: "events-list-mine",
+    module: "events",
+    method: "GET",
+    path: "/api/events/mine",
+    summary: "Listar eventos propios",
+    description: "Requiere sesión. Devuelve los eventos asociados a la cuenta actual e incluye su estado de moderación.",
+    authRequired: true,
+    sampleResponse: [
+      { id: 6, title: "Concierto pendiente", event_type: "CONCERT", venue: "Barcelona", starts_at: "2026-12-18T20:00:00Z", ends_at: "2026-12-18T22:00:00Z", status: "PENDING", moderation_note: null },
+    ],
+  },
+  {
+    id: "events-create",
+    module: "events",
+    method: "POST",
+    path: "/api/events",
+    summary: "Crear evento o concierto",
+    description: "Un artista aprobado crea eventos en estado PENDING para revisión administrativa; ADMIN puede crear eventos ya aprobados.",
+    authRequired: true,
+    sampleBody: { title: "Concierto en Barcelona", description: "Presentación en directo", event_type: "CONCERT", venue: "Barcelona", starts_at: "2026-12-18T20:00:00Z", ends_at: "2026-12-18T22:00:00Z" },
+    sampleResponse: { id: 6, owner_id: 7, title: "Concierto en Barcelona", event_type: "CONCERT", venue: "Barcelona", status: "PENDING" },
+  },
+  {
+    id: "events-by-artist",
+    module: "events",
+    method: "GET",
+    path: "/api/artists/{id}/events",
+    summary: "Listar eventos públicos de un artista",
+    description: "Devuelve solo eventos aprobados del perfil de artista indicado.",
+    authRequired: false,
+    sampleResponse: [
+      { id: 5, title: "Gira de invierno", event_type: "CONCERT", venue: "Madrid", starts_at: "2026-12-12T20:00:00Z", ends_at: "2026-12-12T23:00:00Z", status: "APPROVED" },
+    ],
+  },
+  {
+    id: "events-moderate",
+    module: "events",
+    method: "POST",
+    path: "/api/events/{id}/moderate",
+    summary: "Aprobar o rechazar evento",
+    description: "Solo ADMIN. Cambia el estado de moderación y permite añadir una nota visible al creador.",
+    authRequired: true,
+    sampleBody: { decision: "APPROVE", moderation_note: "Datos del evento verificados." },
+    sampleResponse: { id: 6, status: "APPROVED", moderation_note: "Datos del evento verificados." },
+  },
+  {
+    id: "events-list-admin",
+    module: "events",
+    method: "GET",
+    path: "/api/admin/events",
+    summary: "Listar todos los eventos para administración",
+    description: "Solo ADMIN. Incluye eventos pendientes, aprobados y rechazados para el calendario global.",
+    authRequired: true,
+    sampleResponse: [
+      { id: 6, owner_id: 7, title: "Concierto pendiente", event_type: "CONCERT", venue: "Barcelona", status: "PENDING" },
+    ],
   },
 
   // ADMINS
@@ -944,7 +1052,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     description: "Solo ADMIN: listado completo de usuarios, perfiles y estado de aprobación.",
     authRequired: true,
     sampleResponse: [
-      { id: 1, email: "user@example.com", display_name: "Usuario", role: "LISTENER", artist_application_status: "NONE" },
+      { id: 1, email: "user@example.com", display_name: "Usuario", role: "LISTENER", creator_type: "MUSICIAN", artist_application_status: "NONE" },
     ],
   },
   {
@@ -994,17 +1102,38 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     module: "admins",
     method: "GET",
     path: "/api/admin/analytics",
-    summary: "Métricas de música y APIs externas",
-    description: "Solo ADMIN. Devuelve usuarios, artistas, canciones, salas, escuchas, llamadas a proveedores, series mensuales y rankings.",
+    summary: "Analítica general de la plataforma",
+    description: "Solo ADMIN. Devuelve usuarios, artistas, música, podcasts, vídeos, audiolibros, usuarios y salas conectados en Live, escuchas, llamadas externas y rankings.",
     authRequired: true,
     sampleResponse: {
       total_users: 120,
       total_artists: 14,
       total_tracks: 85,
+      total_music_tracks: 50,
+      total_videos: 12,
+      total_podcasts: 15,
+      total_audiobooks: 8,
       total_rooms: 6,
+      live_users_now: 4,
+      live_rooms_now: 2,
+      live_rooms: [{ id: 2, title: "Sala en directo", users_now: 3 }],
       total_plays: 930,
+      total_views: 184,
       external_api_calls: 32,
-      monthly_activity: [{ month: "2026-12", plays: 220, external_api_calls: 8 }],
+      monthly_activity: [{
+        month: "2026-12",
+        new_users: 12,
+        new_artists: 2,
+        music_content: 8,
+        video_content: 3,
+        podcast_content: 2,
+        audiobook_content: 1,
+        plays: 220,
+        views: 41,
+        live_joins: 18,
+        external_api_calls: 8,
+        new_tickets: 4,
+      }],
       top_tracks: [{ track_id: 4, title: "Neon Drift", artist: "Kairo Wave", plays: 71 }],
       top_artists: [{ artist: "Kairo Wave", plays: 71 }],
       top_listeners: [{ user_id: 1, display_name: "Oyente demo", plays: 18 }],
@@ -1244,13 +1373,39 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     module: "ai",
     method: "GET",
     path: "/api/ai/recommendations",
-    summary: "Obtener recomendaciones musicales personalizadas",
+    summary: "Obtener recomendaciones de catálogo",
     description:
-      "Calcula recomendaciones según preferencias musicales, historial y artistas/pistas seguidas a través de `ai-service`; registra el uso externo.",
+      "Devuelve el ranking de contenidos publicados disponible sin prompt; registra el uso externo.",
     authRequired: false,
     sampleResponse: {
       recommendations: [
         { id: 2, title: "Neon Pulse", genre: "synthwave", score: 4 },
+      ],
+      embed_model: "nomic-embed-text",
+    },
+  },
+  {
+    id: "ai-prompt-recommendations",
+    module: "ai",
+    method: "POST",
+    path: "/api/ai/recommendations",
+    summary: "Recomendar contenido para Discover",
+    description:
+      "Puntúa contenido publicado según el texto de búsqueda y su formato. Si se envía una sesión Bearer, también prioriza artistas seguidos. El límite se restringe a 1–20 resultados.",
+    authRequired: false,
+    sampleBody: {
+      request_text: "Quiero aprender fotografía con podcasts",
+      limit: 8,
+    },
+    sampleResponse: {
+      recommendations: [
+        {
+          id: 12,
+          title: "Fotografía sin miedo",
+          artist: "Luz en Voz Alta",
+          media_kind: "PODCAST",
+          score: 9,
+        },
       ],
       embed_model: "nomic-embed-text",
     },

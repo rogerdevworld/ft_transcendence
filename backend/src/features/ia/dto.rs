@@ -25,8 +25,15 @@ pub struct ClientIngestDoc {
 
 #[derive(Debug, Serialize)]
 pub struct AiRecommendationPayload {
+    pub request_text: Option<String>,
     pub liked_tracks: Vec<Value>,
     pub followed_artists: Vec<String>,
     pub candidate_tracks: Vec<Value>,
     pub limit: usize,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ClientRecommendationRequest {
+    pub request_text: String,
+    pub limit: Option<usize>,
 }

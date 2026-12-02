@@ -593,6 +593,8 @@ pub async fn moderate(
 
     let (target_status, should_delete) = normalize_moderation_action(&payload.action)?;
     let previous_status = track.status.clone();
+    let track_owner_id = track.owner_id;
+    let track_title = track.title.clone();
 
     let asset = TrackAsset::find()
         .filter(crate::entities::track_asset::Column::TrackId.eq(id))
@@ -608,6 +610,18 @@ pub async fn moderate(
 
         let track_active: model::ActiveModel = track.into();
         track_active.delete(&state.db).await?;
+        if let Some(owner_id) = track_owner_id {
+            crate::features::notifications::service::notify_user(
+                &state.db,
+                owner_id,
+                "APPROVAL_RESULT",
+                "Contenido eliminado",
+                &format!("La pista {} fue eliminada por moderación.", track_title),
+                Some("TRACK"),
+                Some(id),
+            )
+            .await?;
+        }
 
         return Ok(Json(ModerateTrackResponse {
             track_id: id,
@@ -621,7 +635,32 @@ pub async fn moderate(
 
     let mut active: model::ActiveModel = track.into();
     active.status = Set(target_status.to_string());
-    active.update(&state.db).await?;
+    let updated = active.update(&state.db).await?;
+    if let Some(owner_id) = updated.owner_id
+        && matches!(target_status, "PUBLISHED" | "REJECTED")
+    {
+        crate::features::notifications::service::notify_user(
+            &state.db,
+            owner_id,
+            if target_status == "PUBLISHED" {
+                "APPROVAL_RESULT"
+            } else {
+                "APPROVAL_REJECTED"
+            },
+            if target_status == "PUBLISHED" {
+                "Contenido aprobado"
+            } else {
+                "Contenido rechazado"
+            },
+            &format!(
+                "La revisión de «{}» terminó: {}.",
+                updated.title, target_status
+            ),
+            Some("TRACK"),
+            Some(id),
+        )
+        .await?;
+    }
 
     Ok(Json(ModerateTrackResponse {
         track_id: id,
@@ -633,25 +672,34 @@ pub async fn moderate(
     }))
 }
 
+fn playback_activity(media_kind: &str) -> (&'static str, &'static str) {
+    if media_kind.eq_ignore_ascii_case("VIDEO") {
+        ("VIEW", "WATCH")
+    } else {
+        ("PLAY", "LISTEN")
+    }
+}
+
 // POST /api/tracks/{id}/plays
 pub async fn record_play(
     State(state): State<AppState>,
     Path(id): Path<i32>,
     current_user: OptionalCurrentUser,
 ) -> Result<StatusCode, AppError> {
-    let published = Track::find_by_id(id)
+    let track = Track::find_by_id(id)
         .one(&state.db)
         .await?
-        .is_some_and(|track| track.status == "PUBLISHED");
-    if !published {
+        .filter(|track| track.status == "PUBLISHED");
+    let Some(track) = track else {
         return Err(AppError::NotFound(format!("Pista {} no encontrada", id)));
-    }
+    };
+    let (event_type, action) = playback_activity(&track.media_kind);
 
     record_activity(
         &state.db,
-        "PLAY",
+        event_type,
         None,
-        Some("LISTEN"),
+        Some(action),
         current_user.0.map(|user| user.id),
         Some(id),
     )
@@ -662,7 +710,9 @@ pub async fn record_play(
 
 #[cfg(test)]
 mod tests {
-    use super::{normalize_moderation_action, parse_publish_status, status_to_db};
+    use super::{
+        normalize_moderation_action, parse_publish_status, playback_activity, status_to_db,
+    };
     use crate::features::catalog::dto::PublishStatus;
 
     #[test]
@@ -684,5 +734,12 @@ mod tests {
             normalize_moderation_action("reject").unwrap(),
             ("REJECTED", false)
         );
+    }
+
+    #[test]
+    fn playback_activity_separates_video_views_from_audio_plays() {
+        assert_eq!(playback_activity("VIDEO"), ("VIEW", "WATCH"));
+        assert_eq!(playback_activity("AUDIO"), ("PLAY", "LISTEN"));
+        assert_eq!(playback_activity("PODCAST"), ("PLAY", "LISTEN"));
     }
 }

@@ -1,9 +1,12 @@
 pub mod activity_event;
 pub mod ai_rag_documents;
 pub mod albums;
+pub mod artist_follow;
+pub mod creator_event;
 pub mod direct_message;
 pub mod external_tracks;
 pub mod music_room;
+pub mod notification;
 pub mod playlist;
 pub mod playlist_track;
 pub mod ticket;

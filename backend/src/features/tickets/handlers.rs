@@ -12,8 +12,13 @@ use crate::{
         ticket::{self, ActiveModel as TicketActiveModel, Entity as Ticket},
         ticket_message::{self, ActiveModel as MessageActiveModel, Entity as TicketMessage},
         track::Entity as Track,
+        user::Entity as User,
     },
     error::AppError,
+    features::catalog::{
+        authz::{CurrentUser, ensure_owner_or_admin, user_role_from_db},
+        dto::UserRole,
+    },
     features::tickets::dto::{
         CreateTicketDto, SendTicketMessageDto, TicketMessageResponse, TicketResponse,
         UpdateTicketStatusDto,
@@ -72,19 +77,6 @@ fn normalize_status(raw: &str) -> Result<String, AppError> {
     }
 }
 
-fn normalize_sender_role(raw: Option<String>) -> String {
-    match raw
-        .unwrap_or_else(|| "USER".to_string())
-        .trim()
-        .to_uppercase()
-        .as_str()
-    {
-        "ADMIN" => "ADMIN".to_string(),
-        "BOT" => "BOT".to_string(),
-        _ => "USER".to_string(),
-    }
-}
-
 fn to_message_response(m: ticket_message::Model) -> TicketMessageResponse {
     TicketMessageResponse {
         id: m.id,
@@ -117,13 +109,26 @@ async fn build_ticket_response(
         category: t.category,
         status: t.status,
         priority: t.priority,
+        created_at: t.created_at.to_rfc3339(),
+        updated_at: t.updated_at.to_rfc3339(),
         messages: msgs.into_iter().map(to_message_response).collect(),
     })
+}
+
+fn ensure_admin(user: &CurrentUser) -> Result<(), AppError> {
+    if user.role == UserRole::Admin {
+        Ok(())
+    } else {
+        Err(AppError::Forbidden(
+            "Solo un administrador puede gestionar los tickets".to_string(),
+        ))
+    }
 }
 
 // POST /api/tickets
 pub async fn create(
     State(state): State<AppState>,
+    current_user: CurrentUser,
     Json(payload): Json<CreateTicketDto>,
 ) -> Result<Json<TicketResponse>, AppError> {
     let subject = payload.subject.trim();
@@ -154,7 +159,7 @@ pub async fn create(
 
     let now = Utc::now();
     let new_ticket = TicketActiveModel {
-        user_id: Set(payload.user_id),
+        user_id: Set(current_user.id),
         assigned_admin_id: Set(None),
         track_id: Set(payload.track_id),
         album_id: Set(payload.album_id),
@@ -171,13 +176,22 @@ pub async fn create(
 
     let first_msg = MessageActiveModel {
         ticket_id: Set(created.id),
-        sender_id: Set(Some(payload.user_id)),
+        sender_id: Set(Some(current_user.id)),
         sender_role: Set("USER".to_string()),
         body: Set(initial_body.to_string()),
         created_at: Set(now),
         ..Default::default()
     };
     first_msg.insert(&state.db).await?;
+    crate::features::notifications::service::notify_admins(
+        &state.db,
+        "MESSAGE",
+        "Nuevo ticket de soporte",
+        &format!("Se ha creado el ticket «{}».", created.subject),
+        Some("TICKET"),
+        Some(created.id),
+    )
+    .await?;
 
     let resp = build_ticket_response(&state.db, created).await?;
     Ok(Json(resp))
@@ -186,12 +200,25 @@ pub async fn create(
 // GET /api/tickets
 pub async fn list(
     State(state): State<AppState>,
+    current_user: CurrentUser,
     Query(query): Query<TicketListQuery>,
 ) -> Result<Json<Vec<TicketResponse>>, AppError> {
     let mut select = Ticket::find();
 
-    if let Some(uid) = query.user_id {
-        select = select.filter(ticket::Column::UserId.eq(uid));
+    if current_user.role == UserRole::Admin {
+        if let Some(uid) = query.user_id {
+            select = select.filter(ticket::Column::UserId.eq(uid));
+        }
+    } else {
+        if query
+            .user_id
+            .is_some_and(|user_id| user_id != current_user.id)
+        {
+            return Err(AppError::Forbidden(
+                "No puedes consultar los tickets de otro usuario".to_string(),
+            ));
+        }
+        select = select.filter(ticket::Column::UserId.eq(current_user.id));
     }
     if let Some(st) = query.status {
         let normalized = normalize_status(&st)?;
@@ -221,11 +248,13 @@ pub async fn list(
 pub async fn get_by_id(
     State(state): State<AppState>,
     Path(id): Path<i32>,
+    current_user: CurrentUser,
 ) -> Result<Json<TicketResponse>, AppError> {
     let t = Ticket::find_by_id(id)
         .one(&state.db)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("Ticket {} no encontrado", id)))?;
+    ensure_owner_or_admin(&current_user, Some(t.user_id))?;
 
     Ok(Json(build_ticket_response(&state.db, t).await?))
 }
@@ -234,6 +263,7 @@ pub async fn get_by_id(
 pub async fn send_message(
     State(state): State<AppState>,
     Path(id): Path<i32>,
+    current_user: CurrentUser,
     Json(payload): Json<SendTicketMessageDto>,
 ) -> Result<Json<TicketMessageResponse>, AppError> {
     let body = payload.body.trim();
@@ -247,6 +277,7 @@ pub async fn send_message(
         .one(&state.db)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("Ticket {} no encontrado", id)))?;
+    ensure_owner_or_admin(&current_user, Some(t.user_id))?;
 
     let ticket_owner_id = t.user_id;
     let ticket_subject = t.subject.clone();
@@ -256,12 +287,16 @@ pub async fn send_message(
     let current_status = t.status.clone();
     let current_admin = t.assigned_admin_id;
 
-    let role = normalize_sender_role(payload.sender_role);
+    let role = if current_user.role == UserRole::Admin {
+        "ADMIN".to_string()
+    } else {
+        "USER".to_string()
+    };
     let now = Utc::now();
 
     let msg = MessageActiveModel {
         ticket_id: Set(id),
-        sender_id: Set(payload.sender_id),
+        sender_id: Set(Some(current_user.id)),
         sender_role: Set(role.clone()),
         body: Set(body.to_string()),
         created_at: Set(now),
@@ -275,9 +310,7 @@ pub async fn send_message(
 
     if role == "ADMIN" {
         if current_admin.is_none() {
-            if let Some(admin_id) = payload.sender_id {
-                active.assigned_admin_id = Set(Some(admin_id));
-            }
+            active.assigned_admin_id = Set(Some(current_user.id));
         }
         if current_status == "OPEN"
             || current_status == "NEEDS_ADMIN"
@@ -322,7 +355,29 @@ pub async fn send_message(
 
     active.update(&state.db).await?;
 
+    if role == "USER" {
+        crate::features::notifications::service::notify_admins(
+            &state.db,
+            "MESSAGE",
+            "Nueva respuesta de usuario",
+            &format!("Hay una nueva respuesta en «{}».", ticket_subject),
+            Some("TICKET"),
+            Some(id),
+        )
+        .await?;
+    }
+
     if role != "USER" {
+        crate::features::notifications::service::notify_user(
+            &state.db,
+            ticket_owner_id,
+            "MESSAGE",
+            "Nueva respuesta de soporte",
+            &format!("Hay una nueva respuesta en «{}».", ticket_subject),
+            Some("TICKET"),
+            Some(id),
+        )
+        .await?;
         if let Ok(encoded) = serde_json::to_string(&serde_json::json!({
             "type": "ticket:message",
             "ticket_id": id,
@@ -339,8 +394,11 @@ pub async fn send_message(
 pub async fn update(
     State(state): State<AppState>,
     Path(id): Path<i32>,
+    current_user: CurrentUser,
     Json(payload): Json<UpdateTicketStatusDto>,
 ) -> Result<Json<TicketResponse>, AppError> {
+    ensure_admin(&current_user)?;
+
     let t = Ticket::find_by_id(id)
         .one(&state.db)
         .await?
@@ -350,6 +408,15 @@ pub async fn update(
     active.status = Set(normalize_status(&payload.status)?);
 
     if let Some(admin_id) = payload.assigned_admin_id {
+        let is_admin = User::find_by_id(admin_id)
+            .one(&state.db)
+            .await?
+            .is_some_and(|admin| user_role_from_db(&admin.role) == UserRole::Admin);
+        if !is_admin {
+            return Err(AppError::BadRequest(
+                "El usuario asignado no es administrador".to_string(),
+            ));
+        }
         active.assigned_admin_id = Set(Some(admin_id));
     }
 

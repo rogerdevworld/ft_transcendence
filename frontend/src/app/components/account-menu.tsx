@@ -5,6 +5,7 @@ import {
   LogIn,
   LogOut,
   Mail,
+  Circle,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -21,13 +22,22 @@ import {
 import { AuthPage } from "@/app/components/auth-page";
 import {
   clearSession,
+  fetchMyNotifications,
   getCurrentUser,
+  type AppNotification,
   type AuthUser,
 } from "@/lib/auth-api";
 
-export function AccountMenu({ onOpenProfile }: { onOpenProfile: () => void }) {
+export function AccountMenu({
+  onOpenProfile,
+  onOpenNotifications,
+}: {
+  onOpenProfile: () => void;
+  onOpenNotifications: () => void;
+}) {
   const [user, setUser] = useState<AuthUser | null>(() => getCurrentUser());
   const [loginOpen, setLoginOpen] = useState(false);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
 
   useEffect(() => {
     const syncSession = () => setUser(getCurrentUser());
@@ -39,8 +49,42 @@ export function AccountMenu({ onOpenProfile }: { onOpenProfile: () => void }) {
     };
   }, []);
 
+  useEffect(() => {
+    if (!user) {
+      setNotifications([]);
+      return;
+    }
+
+    let active = true;
+    const refresh = () => {
+      void fetchMyNotifications()
+        .then((items) => {
+          if (active) setNotifications(items);
+        })
+        .catch((error: unknown) => {
+          console.error("Unable to load account notifications:", error);
+        });
+    };
+    refresh();
+    const intervalId = window.setInterval(refresh, 45_000);
+    window.addEventListener("notifications-updated", refresh);
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+      window.removeEventListener("notifications-updated", refresh);
+    };
+  }, [user]);
+
   const displayName = user?.display_name || user?.email || "Mi cuenta";
   const avatarUrl = user?.images?.[0]?.url;
+  const unreadNotifications = notifications.filter((item) => !item.read_at);
+  const notificationTone = unreadNotifications.some((item) => item.kind === "APPROVAL_REQUIRED" || item.kind === "APPROVAL_REJECTED")
+    ? "bg-red-500"
+    : unreadNotifications.some((item) => item.kind === "MESSAGE")
+      ? "bg-sky-500"
+      : unreadNotifications.length > 0
+        ? "bg-emerald-500"
+        : null;
 
   function signOut() {
     clearSession();
@@ -55,7 +99,7 @@ export function AccountMenu({ onOpenProfile }: { onOpenProfile: () => void }) {
             type="button"
             aria-label={user ? `Cuenta de ${displayName}` : "Iniciar sesión"}
             title={user ? displayName : "Cuenta"}
-            className="ml-1 grid size-9 place-items-center overflow-hidden rounded-full border border-foreground bg-foreground text-background transition-opacity hover:opacity-80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+            className="relative ml-1 grid size-9 place-items-center overflow-hidden rounded-full border border-foreground bg-foreground text-background transition-opacity hover:opacity-80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
           >
             {avatarUrl ? (
               <img src={avatarUrl} alt="" className="size-full object-cover" />
@@ -65,6 +109,12 @@ export function AccountMenu({ onOpenProfile }: { onOpenProfile: () => void }) {
               </span>
             ) : (
               <CircleUserRound size={20} />
+            )}
+            {notificationTone && (
+              <span
+                aria-label={`${unreadNotifications.length} notificaciones sin leer`}
+                className={`absolute top-0 right-0 size-2.5 rounded-full ring-2 ring-background ${notificationTone}`}
+              />
             )}
           </button>
         </DropdownMenuTrigger>
@@ -121,6 +171,20 @@ export function AccountMenu({ onOpenProfile }: { onOpenProfile: () => void }) {
               <DropdownMenuItem onSelect={onOpenProfile}>
                 <CircleUserRound />
                 Mi perfil
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={(event) => {
+                  event.preventDefault();
+                  onOpenNotifications();
+                }}
+              >
+                <Circle className={notificationTone ?? "text-muted-foreground"} />
+                Notificaciones
+                {unreadNotifications.length > 0 && (
+                  <span className="ml-auto text-xs text-muted-foreground">
+                    {unreadNotifications.length}
+                  </span>
+                )}
               </DropdownMenuItem>
               <DropdownMenuItem
                 onSelect={(event) => {

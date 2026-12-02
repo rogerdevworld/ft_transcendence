@@ -48,6 +48,7 @@ fn user_to_response(u: user_model::Model) -> UserResponse {
         artist_bio: u.artist_bio,
         banner_image: u.banner_image,
         artist_application_status: u.artist_application_status,
+        creator_type: u.creator_type,
         followers_total: 0,
         uri: format!("app:user:{}", u.id),
     }
@@ -214,6 +215,7 @@ pub async fn list_artist_applications(
             id: application.id,
             display_name: application.display_name,
             email: application.email,
+            creator_type: application.creator_type,
             message: application.artist_application_message,
             created_at: application.created_at.to_rfc3339(),
         })
@@ -258,11 +260,34 @@ pub async fn moderate_artist_application(
         active.role = Set(user_role_to_db(&role).to_string());
     }
     let updated = active.update(&state.db).await?;
+    crate::features::notifications::service::notify_user(
+        &state.db,
+        updated.id,
+        if application_status == "APPROVED" {
+            "APPROVAL_RESULT"
+        } else {
+            "APPROVAL_REJECTED"
+        },
+        if application_status == "APPROVED" {
+            "Solicitud de artista aprobada"
+        } else {
+            "Solicitud de artista rechazada"
+        },
+        if application_status == "APPROVED" {
+            "Ya puedes completar tu perfil público y enviar contenido para revisión."
+        } else {
+            "Tu solicitud de artista no ha sido aprobada. Puedes volver a solicitarla con más información."
+        },
+        Some("ARTIST_APPLICATION"),
+        Some(updated.id),
+    )
+    .await?;
 
     Ok(Json(ArtistApplicationResponse {
         id: updated.id,
         display_name: updated.display_name,
         email: updated.email,
+        creator_type: updated.creator_type,
         message: updated.artist_application_message,
         created_at: updated.created_at.to_rfc3339(),
     }))

@@ -58,6 +58,7 @@ pub enum RoomWsEvent {
 #[derive(Clone, Default)]
 pub struct RoomHub {
     channels: Arc<RwLock<HashMap<i64, broadcast::Sender<String>>>>,
+    members: Arc<RwLock<HashMap<i64, HashMap<i32, usize>>>>,
 }
 
 impl RoomHub {
@@ -93,6 +94,75 @@ impl RoomHub {
                 let _ = tx.send(json);
             }
         }
+    }
+
+    pub fn member_joined(&self, room_id: i64, user_id: i32) {
+        let mut members = self.members.write().expect("RoomHub lock poisoned");
+        *members
+            .entry(room_id)
+            .or_default()
+            .entry(user_id)
+            .or_default() += 1;
+    }
+
+    pub fn member_left(&self, room_id: i64, user_id: i32) {
+        let mut members = self.members.write().expect("RoomHub lock poisoned");
+        let Some(room_members) = members.get_mut(&room_id) else {
+            return;
+        };
+        let Some(connections) = room_members.get_mut(&user_id) else {
+            return;
+        };
+
+        *connections -= 1;
+        if *connections == 0 {
+            room_members.remove(&user_id);
+        }
+        if room_members.is_empty() {
+            members.remove(&room_id);
+        }
+    }
+
+    pub fn room_user_count(&self, room_id: i64) -> usize {
+        self.members
+            .read()
+            .expect("RoomHub lock poisoned")
+            .get(&room_id)
+            .map_or(0, HashMap::len)
+    }
+
+    pub fn active_user_count(&self) -> usize {
+        let members = self.members.read().expect("RoomHub lock poisoned");
+        members
+            .values()
+            .flat_map(HashMap::keys)
+            .collect::<std::collections::HashSet<_>>()
+            .len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RoomHub;
+
+    #[test]
+    fn room_presence_counts_unique_users_and_multiple_connections() {
+        let hub = RoomHub::new();
+        hub.member_joined(1, 42);
+        hub.member_joined(1, 42);
+        hub.member_joined(1, 84);
+        hub.member_joined(2, 42);
+
+        assert_eq!(hub.room_user_count(1), 2);
+        assert_eq!(hub.active_user_count(), 2);
+
+        hub.member_left(1, 42);
+        assert_eq!(hub.room_user_count(1), 2);
+        hub.member_left(1, 42);
+        assert_eq!(hub.room_user_count(1), 1);
+        assert_eq!(hub.active_user_count(), 2);
+        hub.member_left(2, 42);
+        assert_eq!(hub.active_user_count(), 1);
     }
 }
 

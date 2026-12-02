@@ -1,31 +1,49 @@
 import { useEffect, useState, type FormEvent } from "react";
 import {
   BadgeCheck,
+  CalendarDays,
   ChevronLeft,
   CircleUserRound,
   Disc3,
   Settings2,
+  Moon,
+  Sun,
   Upload,
   UserRound,
   type LucideIcon,
 } from "lucide-react";
 import { CreatorStudio } from "@/app/components/creator-studio";
 import { ArtistAdminPanel } from "@/app/components/artist-admin-panel";
+import { ArtistEvents } from "@/app/components/artist-events";
 import { Button } from "@/app/components/ui/button";
 import { Input } from "@/app/components/ui/input";
 import { Label } from "@/app/components/ui/label";
 import {
   applyForArtist,
   fetchMyProfile,
+  fetchMyFollowing,
   saveCurrentUser,
   updateMyProfile,
   uploadProfileImage,
+  type ArtistDirectoryItem,
   type AuthUser,
 } from "@/lib/auth-api";
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
-type ProfileSection = "profile" | "artist" | "creator" | "albums" | "admin" | "settings";
+type ProfileSection = "profile" | "artist" | "events" | "creator" | "albums" | "admin" | "settings";
+
+const CREATOR_TYPES = [
+  ["SINGER", "Cantante"],
+  ["MUSICIAN", "Músico/a"],
+  ["COMEDIAN", "Comediante"],
+  ["ACTOR", "Actor / actriz"],
+  ["FILMMAKER", "Cineasta"],
+  ["DANCER", "Bailarín/a"],
+  ["PODCASTER", "Podcaster"],
+  ["CREATOR", "Creador/a"],
+  ["OTHER", "Otro"],
+];
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "Ha ocurrido un error inesperado.";
@@ -34,16 +52,23 @@ function errorMessage(error: unknown): string {
 export function UserProfile({
   onClose,
   initialSection = "profile",
+  darkMode,
+  onToggleTheme,
 }: {
   onClose: () => void;
   initialSection?: ProfileSection;
+  darkMode: boolean;
+  onToggleTheme: () => void;
 }) {
   const [activeSection, setActiveSection] = useState<ProfileSection>(initialSection);
   const [profile, setProfile] = useState<AuthUser | null>(null);
+  const [following, setFollowing] = useState<ArtistDirectoryItem[]>([]);
+  const [followingError, setFollowingError] = useState<string | null>(null);
   const [displayName, setDisplayName] = useState("");
   const [country, setCountry] = useState("");
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
   const [artistBio, setArtistBio] = useState("");
+  const [creatorType, setCreatorType] = useState("MUSICIAN");
   const [bannerFile, setBannerFile] = useState<File | null>(null);
   const [bannerPreviewUrl, setBannerPreviewUrl] = useState<string | null>(null);
   const [applicationMessage, setApplicationMessage] = useState("");
@@ -76,6 +101,7 @@ export function UserProfile({
         setDisplayName(user.display_name ?? "");
         setCountry(user.country ?? "");
         setArtistBio(user.artist_bio ?? "");
+        setCreatorType(user.creator_type ?? "MUSICIAN");
         saveCurrentUser(user);
       } catch (error) {
         if (active) setProfileError(errorMessage(error));
@@ -100,6 +126,29 @@ export function UserProfile({
         : initialSection,
     );
   }, [initialSection, profile?.role, profileLoading]);
+
+  useEffect(() => {
+    if (!profile) return;
+    let active = true;
+    const refresh = () => {
+      void fetchMyFollowing()
+        .then((items) => {
+          if (active) {
+            setFollowing(items);
+            setFollowingError(null);
+          }
+        })
+        .catch((error: unknown) => {
+          if (active) setFollowingError(errorMessage(error));
+        });
+    };
+    refresh();
+    window.addEventListener("following-updated", refresh);
+    return () => {
+      active = false;
+      window.removeEventListener("following-updated", refresh);
+    };
+  }, [profile?.id]);
 
   async function saveProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -144,7 +193,7 @@ export function UserProfile({
     setArtistNotice(null);
     setSavingArtist(true);
     try {
-      const updated = await applyForArtist(applicationMessage);
+      const updated = await applyForArtist(applicationMessage, creatorType);
       setProfile(updated);
       saveCurrentUser(updated);
       setArtistNotice("Tu solicitud de artista se ha enviado para revisión.");
@@ -167,6 +216,7 @@ export function UserProfile({
         display_name: profile.display_name ?? "",
         country: profile.country ?? "",
         artist_bio: artistBio,
+        creator_type: creatorType,
         ...(uploaded ? { banner_image: uploaded.image.url } : {}),
       });
       setProfile(updated);
@@ -207,6 +257,9 @@ export function UserProfile({
           { id: "creator" as const, label: "Crear contenido", icon: Upload },
           { id: "albums" as const, label: "Gestionar álbumes", icon: Disc3 },
         ]
+      : []),
+    ...(isArtist
+      ? [{ id: "events" as const, label: "Conciertos y eventos", icon: CalendarDays }]
       : []),
     ...(isAdmin
       ? [{ id: "admin" as const, label: "Revisiones", icon: BadgeCheck }]
@@ -284,7 +337,7 @@ export function UserProfile({
           ) : profile ? (
             <>
               {activeSection === "profile" && (
-                <section className="max-w-2xl">
+                <section className="max-w-3xl space-y-5">
                   <div className="flex flex-col items-center rounded-xl border border-white/15 bg-[#101010] p-8 text-center">
                     <div className="mb-4 grid size-24 place-items-center overflow-hidden rounded-full border border-white/15 bg-[#1a1a1a] text-white">
                       {avatarUrl ? (
@@ -313,6 +366,51 @@ export function UserProfile({
                     <p className="mt-6 max-w-md text-sm text-white/55">
                       Tu foto y los datos visibles de tu cuenta aparecen aquí. Para modificarlos, ve a Ajustes de cuenta.
                     </p>
+                  </div>
+                  <div className="rounded-xl border border-white/15 bg-[#101010] p-5">
+                    <div className="mb-4 flex items-end justify-between gap-4">
+                      <div>
+                        <p className="font-[DM_Mono] text-[10px] uppercase tracking-[0.18em] text-white/45">
+                          Tu biblioteca social
+                        </p>
+                        <h3 className="mt-1 text-lg font-semibold">Artistas que sigues</h3>
+                      </div>
+                      <span className="font-[DM_Mono] text-xs text-white/45">{following.length}</span>
+                    </div>
+                    {followingError && (
+                      <p role="alert" className="mb-3 text-xs text-red-300">
+                        No se pudieron cargar los artistas que sigues: {followingError}
+                      </p>
+                    )}
+                    {following.length === 0 ? (
+                      <p className="rounded-lg border border-dashed border-white/15 p-4 text-sm text-white/55">
+                        Aún no sigues a ningún artista. Descubre creadores para ver sus novedades aquí.
+                      </p>
+                    ) : (
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        {following.map((artist) => (
+                          <a
+                            key={artist.id}
+                            href={`/${artist.slug}`}
+                            className="flex min-w-0 items-center gap-3 rounded-lg border border-white/10 p-3 transition hover:bg-white/5"
+                          >
+                            <span className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-full bg-white/10 text-sm font-semibold">
+                              {artist.images[0]?.url ? (
+                                <img src={artist.images[0].url} alt="" className="size-full object-cover" />
+                              ) : (
+                                artist.display_name.slice(0, 1).toUpperCase()
+                              )}
+                            </span>
+                            <span className="min-w-0">
+                              <span className="block truncate text-sm font-medium">{artist.display_name}</span>
+                              <span className="mt-1 block truncate text-[10px] uppercase text-white/45">
+                                {artist.creator_type}
+                              </span>
+                            </span>
+                          </a>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </section>
               )}
@@ -378,6 +476,21 @@ export function UserProfile({
                         )}
                       </div>
                       <div className="space-y-2">
+                        <Label htmlFor="creator-type" className="text-white/80">
+                          Tipo de creador
+                        </Label>
+                        <select
+                          id="creator-type"
+                          value={creatorType}
+                          onChange={(event) => setCreatorType(event.target.value)}
+                          className="h-10 w-full rounded-md border border-white/15 bg-[#1a1a1a] px-3 text-sm text-white"
+                        >
+                          {CREATOR_TYPES.map(([value, label]) => (
+                            <option key={value} value={value}>{label}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="space-y-2">
                         <Label htmlFor="artist-bio" className="text-white/80">
                           Biografía pública
                         </Label>
@@ -434,6 +547,21 @@ export function UserProfile({
                           </p>
                         )}
                         <div className="space-y-2">
+                          <Label htmlFor="application-creator-type" className="text-white/80">
+                            Tipo de creador
+                          </Label>
+                          <select
+                            id="application-creator-type"
+                            value={creatorType}
+                            onChange={(event) => setCreatorType(event.target.value)}
+                            className="h-10 w-full rounded-md border border-white/15 bg-[#1a1a1a] px-3 text-sm text-white"
+                          >
+                            {CREATOR_TYPES.map(([value, label]) => (
+                              <option key={value} value={value}>{label}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="space-y-2">
                           <Label htmlFor="artist-application-message" className="text-white/80">
                             Cuéntanos sobre tu proyecto
                           </Label>
@@ -469,6 +597,8 @@ export function UserProfile({
               )}
 
               {activeSection === "admin" && isAdmin && <ArtistAdminPanel />}
+
+              {activeSection === "events" && isArtist && <ArtistEvents />}
 
               {activeSection === "creator" && (
                 canPublish && <CreatorStudio user={profile} initialView="upload" />
@@ -580,11 +710,18 @@ export function UserProfile({
                           <span className="text-sm font-medium">{value}</span>
                         </div>
                       ))}
+                      <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+                        <div>
+                          <p className="text-sm font-medium">Apariencia</p>
+                          <p className="mt-1 text-xs text-white/50">{darkMode ? "Modo oscuro" : "Modo claro"}</p>
+                        </div>
+                        <Button type="button" variant="outline" onClick={onToggleTheme}>
+                          {darkMode ? <Sun size={16} /> : <Moon size={16} />}
+                          Cambiar tema
+                        </Button>
+                      </div>
                     </div>
                   </div>
-                  <p className="text-xs text-white/45">
-                    El tema de la aplicación se puede cambiar desde el control de apariencia del encabezado.
-                  </p>
                 </section>
               )}
             </>

@@ -2,7 +2,6 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Deserialize)]
 pub struct CreateTicketDto {
-    pub user_id: i32,
     pub track_id: Option<i32>,
     pub album_id: Option<i32>,
     pub subject: String,
@@ -13,8 +12,6 @@ pub struct CreateTicketDto {
 
 #[derive(Debug, Deserialize)]
 pub struct SendTicketMessageDto {
-    pub sender_id: Option<i32>,
-    pub sender_role: Option<String>, // "USER" | "ADMIN" | "BOT"
     pub body: String,
 }
 
@@ -45,5 +42,7 @@ pub struct TicketResponse {
     pub category: String,
     pub status: String,
     pub priority: String,
+    pub created_at: String,
+    pub updated_at: String,
     pub messages: Vec<TicketMessageResponse>,
 }

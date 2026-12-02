@@ -1,12 +1,39 @@
 use axum::{Json, extract::State, http::StatusCode};
+use sea_orm::{ColumnTrait, DatabaseConnection, DbErr, EntityTrait, QueryFilter};
 use serde_json::Value;
 
-// Ajusta esta importación a la ruta real de tu extractor CurrentUser:
-// use crate::extractors::CurrentUser;
-use crate::features::analytics::handlers::record_activity;
+use crate::features::{
+    analytics::handlers::record_activity,
+    artists::service::list_following,
+    catalog::authz::OptionalCurrentUser,
+    tracks::model::{Column as TrackColumn, Entity as Track},
+};
 use crate::state::AppState;
 
-use super::dto::{AiRagQueryPayload, AiRecommendationPayload, ClientIngestDoc, ClientRagQuery};
+use super::dto::{
+    AiRagQueryPayload, AiRecommendationPayload, ClientIngestDoc, ClientRagQuery,
+    ClientRecommendationRequest,
+};
+
+async fn load_published_candidates(db: &DatabaseConnection) -> Result<Vec<Value>, DbErr> {
+    Ok(Track::find()
+        .filter(TrackColumn::Status.eq("PUBLISHED"))
+        .all(db)
+        .await?
+        .into_iter()
+        .map(|item| {
+            serde_json::json!({
+                "id": item.id,
+                "title": item.title,
+                "artist": item.artist,
+                "media_kind": item.media_kind,
+                "genre": null,
+                "tags": [],
+                "mood": null,
+            })
+        })
+        .collect())
+}
 
 pub async fn ask_assistant(
     State(state): State<AppState>,
@@ -130,14 +157,20 @@ pub async fn index_knowledge_doc(
 
 pub async fn get_my_recommendations(
     State(state): State<AppState>,
-    // user: CurrentUser,
 ) -> Result<Json<Value>, (StatusCode, String)> {
-    // Aquí puedes consultar en `state.db` los gustos, seguimientos y pistas candidatas
-    // del usuario autenticado antes de llamar a `ai-service`.
+    let candidate_tracks = load_published_candidates(&state.db)
+        .await
+        .map_err(|error| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("No se pudo cargar el catálogo para recomendar: {error}"),
+            )
+        })?;
     let payload = AiRecommendationPayload {
+        request_text: None,
         liked_tracks: Vec::new(),
         followed_artists: Vec::new(),
-        candidate_tracks: Vec::new(),
+        candidate_tracks,
         limit: 10,
     };
 
@@ -181,5 +214,91 @@ pub async fn get_my_recommendations(
         return Err((status, json_val.to_string()));
     }
 
+    Ok(Json(json_val))
+}
+
+pub async fn recommend_for_prompt(
+    State(state): State<AppState>,
+    current_user: OptionalCurrentUser,
+    Json(request): Json<ClientRecommendationRequest>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let request_text = request.request_text.trim();
+    if request_text.is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Describe qué quieres aprender, escuchar o ver.".to_string(),
+        ));
+    }
+
+    let followed_artists = if let Some(user) = current_user.0.as_ref() {
+        list_following(&state.db, user.id)
+            .await
+            .map_err(|error| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("No se pudieron cargar los artistas seguidos: {error}"),
+                )
+            })?
+            .into_iter()
+            .map(|artist| artist.display_name)
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    let candidate_tracks = load_published_candidates(&state.db)
+        .await
+        .map_err(|error| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("No se pudo cargar el catálogo para recomendar: {error}"),
+            )
+        })?;
+
+    let payload = AiRecommendationPayload {
+        request_text: Some(request_text.to_string()),
+        liked_tracks: Vec::new(),
+        followed_artists,
+        candidate_tracks,
+        limit: request.limit.unwrap_or(8).clamp(1, 20),
+    };
+
+    record_activity(
+        &state.db,
+        "EXTERNAL_API",
+        Some("AI_SERVICE"),
+        Some("PROMPT_RECOMMENDATION"),
+        current_user.0.as_ref().map(|user| user.id),
+        None,
+    )
+    .await
+    .map_err(|error| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("No se pudo registrar la recomendación de IA: {error}"),
+        )
+    })?;
+    let resp = state
+        .http
+        .post(format!("{}/recommendations", state.ai_service_url))
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|error| {
+            (
+                StatusCode::BAD_GATEWAY,
+                format!("Error llamando a las recomendaciones de IA: {error}"),
+            )
+        })?;
+    let status = resp.status();
+    let json_val: Value = resp.json().await.map_err(|error| {
+        (
+            StatusCode::BAD_GATEWAY,
+            format!("Respuesta inválida de las recomendaciones de IA: {error}"),
+        )
+    })?;
+    if !status.is_success() {
+        return Err((status, json_val.to_string()));
+    }
     Ok(Json(json_val))
 }

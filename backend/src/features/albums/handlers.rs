@@ -357,6 +357,31 @@ pub async fn moderate(
     active.moderation_note = Set(payload.moderation_note);
 
     let updated = active.update(&state.db).await?;
+    if let Some(owner_id) = updated.owner_id
+        && matches!(updated.status.as_str(), "PUBLISHED" | "REJECTED")
+    {
+        crate::features::notifications::service::notify_user(
+            &state.db,
+            owner_id,
+            if updated.status == "PUBLISHED" {
+                "APPROVAL_RESULT"
+            } else {
+                "APPROVAL_REJECTED"
+            },
+            if updated.status == "PUBLISHED" {
+                "Álbum aprobado"
+            } else {
+                "Álbum rechazado"
+            },
+            &format!(
+                "La revisión de «{}» terminó: {}.",
+                updated.title, updated.status
+            ),
+            Some("ALBUM"),
+            Some(id),
+        )
+        .await?;
+    }
     let resp = build_album_response(&state.db, updated, &current_user).await?;
     Ok(Json(resp))
 }

@@ -3,20 +3,15 @@ use axum::{
     extract::{Path, State},
     http::StatusCode,
 };
-use sea_orm::{ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, Set};
+use sea_orm::{ActiveModelTrait, EntityTrait, Set};
 
 use crate::{
-    entities::track_asset::{Column as TrackAssetColumn, Entity as TrackAsset},
     error::AppError,
     features::{
         catalog::authz::{CurrentUser, ensure_owner_or_admin, user_role_from_db, user_role_to_db},
         catalog::dto::{UserRole, parse_images, serialize_images},
-        tracks::{handlers::to_response as track_to_response, model::Entity as Track},
         users::{
-            dto::{
-                ArtistApplicationDto, ArtistListItemResponse, ArtistPublicProfileResponse,
-                CreateUserDto, UpdateUserDto, UserResponse,
-            },
+            dto::{ArtistApplicationDto, CreateUserDto, UpdateUserDto, UserResponse},
             model::{self, Entity as User},
         },
     },
@@ -74,6 +69,7 @@ fn to_response(user: model::Model) -> UserResponse {
         artist_bio: user.artist_bio,
         banner_image: user.banner_image,
         artist_application_status: user.artist_application_status,
+        creator_type: user.creator_type,
         followers_total: 0,
         uri: format!("app:user:{}", user.id),
     }
@@ -183,6 +179,12 @@ pub async fn update(
             "Solo artistas aprobados pueden editar su perfil público".to_string(),
         ));
     }
+    if payload.creator_type.is_some() && current_user.role != UserRole::Admin && !is_verified_artist
+    {
+        return Err(AppError::Forbidden(
+            "Solo artistas aprobados pueden cambiar su tipo de creador".to_string(),
+        ));
+    }
 
     let mut active: model::ActiveModel = existing.into();
 
@@ -239,6 +241,9 @@ pub async fn update(
             Some(normalized.to_string())
         });
     }
+    if let Some(creator_type) = payload.creator_type {
+        active.creator_type = Set(normalize_creator_type(&creator_type)?.to_string());
+    }
 
     let updated = active.update(&state.db).await?;
     Ok(Json(to_response(updated)))
@@ -256,6 +261,8 @@ pub async fn apply_for_artist(
         ));
     }
     let message = payload.message.trim();
+    let creator_type =
+        normalize_creator_type(payload.creator_type.as_deref().unwrap_or("MUSICIAN"))?;
     if message.chars().count() < 20 || message.chars().count() > 2000 {
         return Err(AppError::BadRequest(
             "La solicitud debe tener entre 20 y 2000 caracteres".to_string(),
@@ -275,72 +282,38 @@ pub async fn apply_for_artist(
     let mut active: model::ActiveModel = found.into();
     active.artist_application_status = Set("PENDING".to_string());
     active.artist_application_message = Set(Some(message.to_string()));
-    Ok(Json(to_response(active.update(&state.db).await?)))
+    active.creator_type = Set(creator_type.to_string());
+    let updated = active.update(&state.db).await?;
+    crate::features::notifications::service::notify_admins(
+        &state.db,
+        "APPROVAL_REQUIRED",
+        "Nueva solicitud de artista",
+        &format!(
+            "{} solicita aprobación como {}.",
+            updated.display_name, creator_type
+        ),
+        Some("ARTIST_APPLICATION"),
+        Some(updated.id),
+    )
+    .await?;
+    Ok(Json(to_response(updated)))
 }
 
-// GET /api/artists
-pub async fn list_public_artists(
-    State(state): State<AppState>,
-) -> Result<Json<Vec<ArtistListItemResponse>>, AppError> {
-    let artists = User::find()
-        .filter(
-            Condition::any()
-                .add(model::Column::Role.eq("artist"))
-                .add(model::Column::Role.eq("ARTIST")),
-        )
-        .filter(model::Column::ArtistApplicationStatus.eq("APPROVED"))
-        .all(&state.db)
-        .await?
-        .into_iter()
-        .map(|artist| ArtistListItemResponse {
-            id: artist.id,
-            display_name: artist.display_name,
-            artist_bio: artist.artist_bio,
-            banner_image: artist.banner_image,
-            images: parse_images(&artist.images),
-            country: artist.country,
-        })
-        .collect();
-    Ok(Json(artists))
-}
-
-// GET /api/artists/{id}
-pub async fn get_public_artist_profile(
-    State(state): State<AppState>,
-    Path(id): Path<i32>,
-) -> Result<Json<ArtistPublicProfileResponse>, AppError> {
-    let user = User::find_by_id(id)
-        .one(&state.db)
-        .await?
-        .filter(|user| {
-            user_role_from_db(&user.role) == UserRole::Artist
-                && user.artist_application_status == "APPROVED"
-        })
-        .ok_or_else(|| AppError::NotFound("Perfil de artista no encontrado".to_string()))?;
-
-    let tracks = Track::find()
-        .filter(crate::features::tracks::model::Column::OwnerId.eq(user.id))
-        .filter(crate::features::tracks::model::Column::Status.eq("PUBLISHED"))
-        .all(&state.db)
-        .await?;
-    let mut releases = Vec::with_capacity(tracks.len());
-    for track in tracks {
-        let asset = TrackAsset::find()
-            .filter(TrackAssetColumn::TrackId.eq(track.id))
-            .one(&state.db)
-            .await?;
-        releases.push(track_to_response(track, asset));
+fn normalize_creator_type(raw: &str) -> Result<&'static str, AppError> {
+    match raw.trim().to_ascii_uppercase().as_str() {
+        "SINGER" | "CANTANTE" => Ok("SINGER"),
+        "MUSICIAN" | "MÚSICO" | "MUSICO" => Ok("MUSICIAN"),
+        "COMEDIAN" | "COMEDIANTE" => Ok("COMEDIAN"),
+        "ACTOR" | "ACTRIZ" | "ACTOR/ACTRESS" => Ok("ACTOR"),
+        "FILMMAKER" | "CINEASTA" => Ok("FILMMAKER"),
+        "DANCER" | "BAILARÍN" | "BAILARIN" => Ok("DANCER"),
+        "PODCASTER" => Ok("PODCASTER"),
+        "CREATOR" | "CREADOR" => Ok("CREATOR"),
+        "OTHER" | "OTRO" => Ok("OTHER"),
+        _ => Err(AppError::BadRequest(
+            "Tipo de creador no válido".to_string(),
+        )),
     }
-
-    Ok(Json(ArtistPublicProfileResponse {
-        id: user.id,
-        display_name: user.display_name,
-        artist_bio: user.artist_bio,
-        banner_image: user.banner_image,
-        images: parse_images(&user.images),
-        country: user.country,
-        releases,
-    }))
 }
 
 // DELETE /api/users/{id}

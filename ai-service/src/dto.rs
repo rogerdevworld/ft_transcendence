@@ -42,12 +42,18 @@ pub struct TrackItem {
     pub title: String,
     pub genre: Option<String>,
     #[serde(default)]
+    pub artist: Option<String>,
+    #[serde(default)]
+    pub media_kind: Option<String>,
+    #[serde(default)]
     pub tags: Vec<String>,
     pub mood: Option<String>,
 }
 
 #[derive(Deserialize)]
 pub struct RecommendationRequest {
+    #[serde(default)]
+    pub request_text: Option<String>,
     #[serde(default)]
     pub liked_tracks: Vec<TrackItem>,
     #[serde(default)]
