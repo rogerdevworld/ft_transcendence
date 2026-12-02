@@ -86,12 +86,22 @@ impl FromRequestParts<AppState> for CurrentUser {
     }
 }
 
-pub fn ensure_creator_or_admin(user: &CurrentUser) -> Result<(), AppError> {
+pub fn ensure_artist_or_admin(user: &CurrentUser) -> Result<(), AppError> {
     match user.role {
-        UserRole::Artist | UserRole::Creator | UserRole::Admin => Ok(()),
-        UserRole::Listener => Err(AppError::Forbidden(
-            "Se requiere rol ARTIST, CREATOR o ADMIN para esta acción".to_string(),
+        UserRole::Artist | UserRole::Admin => Ok(()),
+        _ => Err(AppError::Forbidden(
+            "Se requiere un perfil de ARTIST aprobado para esta acción".to_string(),
         )),
+    }
+}
+
+pub fn ensure_admin(user: &CurrentUser) -> Result<(), AppError> {
+    if user.role == UserRole::Admin {
+        Ok(())
+    } else {
+        Err(AppError::Forbidden(
+            "Se requiere rol ADMIN para esta acción".to_string(),
+        ))
     }
 }
 
@@ -111,24 +121,10 @@ pub fn ensure_owner_or_admin(user: &CurrentUser, owner_id: Option<i32>) -> Resul
 #[cfg(test)]
 mod tests {
     use super::{
-        CurrentUser, ensure_creator_or_admin, ensure_owner_or_admin, user_role_from_db,
+        CurrentUser, ensure_artist_or_admin, ensure_owner_or_admin, user_role_from_db,
         user_role_to_db,
     };
     use crate::features::catalog::dto::UserRole;
-
-    #[test]
-    fn creator_upload_access_requires_a_creator_role() {
-        assert!(
-            ensure_creator_or_admin(&CurrentUser {
-                id: 1,
-                role: UserRole::Listener,
-            })
-            .is_err()
-        );
-        for role in [UserRole::Artist, UserRole::Creator, UserRole::Admin] {
-            assert!(ensure_creator_or_admin(&CurrentUser { id: 1, role }).is_ok());
-        }
-    }
 
     #[test]
     fn database_role_names_round_trip() {
@@ -144,14 +140,23 @@ mod tests {
     }
 
     #[test]
+    fn only_approved_artist_roles_can_publish_content() {
+        for role in [UserRole::Listener, UserRole::Creator] {
+            assert!(ensure_artist_or_admin(&CurrentUser { id: 1, role }).is_err());
+        }
+        for role in [UserRole::Artist, UserRole::Admin] {
+            assert!(ensure_artist_or_admin(&CurrentUser { id: 1, role }).is_ok());
+        }
+    }
+
+    #[test]
     fn resource_writes_require_the_owner_or_an_admin() {
-        let creator = CurrentUser {
-            id: 7,
-            role: UserRole::Artist,
-        };
-        assert!(ensure_owner_or_admin(&creator, Some(7)).is_ok());
-        assert!(ensure_owner_or_admin(&creator, Some(8)).is_err());
-        assert!(ensure_owner_or_admin(&creator, None).is_err());
+        for role in [UserRole::Listener, UserRole::Artist, UserRole::Creator] {
+            let user = CurrentUser { id: 7, role };
+            assert!(ensure_owner_or_admin(&user, Some(7)).is_ok());
+            assert!(ensure_owner_or_admin(&user, Some(8)).is_err());
+            assert!(ensure_owner_or_admin(&user, None).is_err());
+        }
 
         let admin = CurrentUser {
             id: 1,

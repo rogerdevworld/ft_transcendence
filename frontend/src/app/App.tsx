@@ -35,6 +35,7 @@ import {
   X,
 } from "lucide-react";
 import { ImageWithFallback } from "@/app/components/figma/ImageWithFallback";
+import { ArtistPublicProfile } from "@/app/components/artist-public-profile";
 import { AccountMenu } from "@/app/components/account-menu";
 import { UserProfile } from "@/app/components/user-profile";
 import { startThemeTransition } from "@/lib/theme-transition";
@@ -313,7 +314,7 @@ const filterOptions = [
   { label: "Music", section: "MUSIC", icon: Music2 },
   { label: "Movies", section: "VIDEO", icon: Clapperboard },
   { label: "Series", section: "VIDEO", icon: Tv2 },
-  { label: "Live", section: "VIDEO", icon: Radio },
+  { label: "Stream", section: "STREAM", icon: Radio },
   { label: "Podcasts", section: "PODCAST", icon: Mic2 },
   { label: "Audiobooks", section: "AUDIOBOOK", icon: BookOpen },
 ];
@@ -323,6 +324,7 @@ const filters = filterOptions.map(({ label }) => label);
 function matchesFilter(item: MediaItem, filter: string) {
   return (
     filter === "All" ||
+    (filter === "Stream" && item.type === "Live") ||
     item.type === filter ||
     `${item.type}s` === filter
   );
@@ -355,7 +357,7 @@ function IconButton({
   );
 }
 
-export default function App() {
+function MediaApp() {
   const [dark, setDark] = useState(true);
   const [activeFilter, setActiveFilter] = useState("All");
   const [query, setQuery] = useState("");
@@ -444,6 +446,7 @@ export default function App() {
   ].filter(
     (shelf) =>
       activeFilter === "All" ||
+      (activeFilter === "Stream" && shelf.type === "Live") ||
       activeFilter === shelf.type ||
       activeFilter === `${shelf.type}s`,
   );
@@ -452,11 +455,19 @@ export default function App() {
     { label: "Music", note: "Albums & singles", icon: Music2 },
     { label: "Movies", note: "Films & documentaries", icon: Clapperboard },
     { label: "Series", note: "Shows & originals", icon: Tv2 },
-    { label: "Live", note: "Events & broadcasts", icon: Radio },
+    { label: "Stream", note: "Live events & broadcasts", icon: Radio },
     { label: "Podcasts", note: "Talks & stories", icon: Mic2 },
     { label: "Audiobooks", note: "Books, read aloud", icon: Headphones },
   ];
 
+  const categoryDescriptions: Record<string, string> = {
+    Music: "Albums and singles, all in one place.",
+    Movies: "Feature films and documentaries, ready to explore.",
+    Series: "Follow episodic stories and continue where you left off.",
+    Stream: "Live broadcasts and events, separate from on-demand video.",
+    Podcasts: "Conversations, interviews, and stories to listen to.",
+    Audiobooks: "Long-form listening for your next chapter.",
+  };
   const activeFilterOption =
     filterOptions.find(({ label }) => label === activeFilter) ?? filterOptions[0];
   const ActiveFilterIcon = activeFilterOption.icon;
@@ -566,8 +577,8 @@ export default function App() {
       <div className="h-dvh min-h-[640px] overflow-hidden bg-background font-[Manrope] text-foreground selection:bg-foreground selection:text-background">
         <header className="fixed inset-x-0 top-0 z-30 flex h-[72px] items-center gap-3 border-b border-border bg-background px-3 md:px-5">
           <div className="flex w-[220px] shrink-0 items-center gap-3 lg:w-[252px]">
-            <div className="grid size-9 place-items-center rounded-full bg-foreground text-background">
-              <ActiveFilterIcon size={17} strokeWidth={1.8} className="text-red-500" />
+            <div className="grid size-10 place-items-center rounded-full border-2 border-red-500 text-red-500">
+              <ActiveFilterIcon size={19} strokeWidth={2} />
             </div>
             <span className="min-w-0 truncate text-sm font-semibold tracking-tight">
               42 BASE <span className="text-muted-foreground">/ {activeFilterOption.section}</span>
@@ -698,6 +709,8 @@ export default function App() {
               ))}
             </div>
 
+            {activeFilter === "All" ? (
+              <>
             <section className="mb-10 grid min-h-[310px] overflow-hidden rounded-xl border border-border bg-card lg:grid-cols-[1.4fr_0.6fr]">
               <div className="group relative min-h-[330px] overflow-hidden bg-muted">
                 <ImageWithFallback
@@ -789,6 +802,32 @@ export default function App() {
                 progress={shelf.type === "Series"}
               />
             ))}
+              </>
+            ) : (
+              <section className="space-y-8">
+                <header className="rounded-xl border border-border bg-card p-6 md:p-8">
+                  <p className="mb-2 font-[DM_Mono] text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
+                    Browse / {activeFilterOption.section}
+                  </p>
+                  <h1 className="text-3xl font-semibold tracking-[-0.05em] md:text-5xl">
+                    {activeFilter === "Stream" ? "Live streams" : activeFilter}
+                  </h1>
+                  <p className="mt-3 max-w-xl text-sm text-muted-foreground">
+                    {categoryDescriptions[activeFilter]}
+                  </p>
+                </header>
+                {shelves.map((shelf) => (
+                  <MediaSection
+                    key={shelf.type}
+                    title={activeFilter === "Stream" ? "Live now" : shelf.title}
+                    eyebrow={shelf.eyebrow}
+                    items={visibleItems.filter((item) => item.type === shelf.type).slice(0, 5)}
+                    onChoose={chooseItem}
+                    progress={shelf.type === "Series"}
+                  />
+                ))}
+              </section>
+            )}
               </>
             )}
           </div>
@@ -1109,7 +1148,7 @@ function LibraryPage({
     }
 
     let active = true;
-    const canListReleases = ["ARTIST", "CREATOR", "ADMIN"].includes(
+    const canListReleases = ["ARTIST", "ADMIN"].includes(
       user.role?.toUpperCase() ?? "",
     );
 
@@ -1541,4 +1580,20 @@ function MediaSection({
       )}
     </section>
   );
+}
+
+export default function App() {
+  const [pathname, setPathname] = useState(() => window.location.pathname);
+
+  useEffect(() => {
+    const syncPathname = () => setPathname(window.location.pathname);
+    window.addEventListener("popstate", syncPathname);
+    return () => window.removeEventListener("popstate", syncPathname);
+  }, []);
+
+  const artistRoute = pathname.match(/^\/artists\/(\d+)\/?$/);
+  if (artistRoute) {
+    return <ArtistPublicProfile userId={Number(artistRoute[1])} />;
+  }
+  return <MediaApp />;
 }

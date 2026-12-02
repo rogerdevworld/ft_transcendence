@@ -12,11 +12,30 @@ use tokio::{
 };
 
 use crate::{
+    entities::track::Entity as Track,
     entities::track_asset::{Column as AssetColumn, Entity as TrackAsset},
     error::AppError,
     features::catalog::dto::VideoChunkDto,
     state::AppState,
 };
+
+async fn ensure_track_published(
+    db: &sea_orm::DatabaseConnection,
+    track_id: i32,
+) -> Result<(), AppError> {
+    let published = Track::find_by_id(track_id)
+        .one(db)
+        .await?
+        .is_some_and(|track| track.status == "PUBLISHED");
+    if published {
+        Ok(())
+    } else {
+        Err(AppError::NotFound(format!(
+            "Pista {} no encontrada",
+            track_id
+        )))
+    }
+}
 
 async fn read_file_slice(file_path: &str, start: u64, length: usize) -> Result<Vec<u8>, AppError> {
     let mut file = File::open(file_path)
@@ -60,6 +79,7 @@ pub async fn get_chunk(
     State(state): State<AppState>,
     Path((id, index)): Path<(i32, i32)>,
 ) -> Result<Response, AppError> {
+    ensure_track_published(&state.db, id).await?;
     let asset = TrackAsset::find()
         .filter(AssetColumn::TrackId.eq(id))
         .one(&state.db)
@@ -111,6 +131,7 @@ pub async fn stream_range(
     Path(id): Path<i32>,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
+    ensure_track_published(&state.db, id).await?;
     let asset = TrackAsset::find()
         .filter(AssetColumn::TrackId.eq(id))
         .one(&state.db)

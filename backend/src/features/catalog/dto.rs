@@ -31,6 +31,7 @@ pub enum SourceKind {
 pub enum PublishStatus {
     Draft,
     Processing,
+    UnderReview,
     Published,
     Hidden,
     Rejected,

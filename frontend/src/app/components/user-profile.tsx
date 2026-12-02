@@ -10,10 +10,12 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { CreatorStudio } from "@/app/components/creator-studio";
+import { ArtistAdminPanel } from "@/app/components/artist-admin-panel";
 import { Button } from "@/app/components/ui/button";
 import { Input } from "@/app/components/ui/input";
 import { Label } from "@/app/components/ui/label";
 import {
+  applyForArtist,
   fetchMyProfile,
   saveCurrentUser,
   updateMyProfile,
@@ -23,11 +25,7 @@ import {
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
-type ProfileSection = "profile" | "creator" | "albums" | "settings";
-
-function isCreatorRole(role?: string): boolean {
-  return ["ARTIST", "CREATOR", "ADMIN"].includes(role?.toUpperCase() ?? "");
-}
+type ProfileSection = "profile" | "artist" | "creator" | "albums" | "admin" | "settings";
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "Ha ocurrido un error inesperado.";
@@ -45,10 +43,28 @@ export function UserProfile({
   const [displayName, setDisplayName] = useState("");
   const [country, setCountry] = useState("");
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
+  const [artistBio, setArtistBio] = useState("");
+  const [bannerFile, setBannerFile] = useState<File | null>(null);
+  const [bannerPreviewUrl, setBannerPreviewUrl] = useState<string | null>(null);
+  const [applicationMessage, setApplicationMessage] = useState("");
+  const [artistError, setArtistError] = useState<string | null>(null);
+  const [artistNotice, setArtistNotice] = useState<string | null>(null);
+  const [savingArtist, setSavingArtist] = useState(false);
   const [profileLoading, setProfileLoading] = useState(true);
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
   const [profileNotice, setProfileNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!bannerFile) {
+      setBannerPreviewUrl(null);
+      return;
+    }
+
+    const previewUrl = URL.createObjectURL(bannerFile);
+    setBannerPreviewUrl(previewUrl);
+    return () => URL.revokeObjectURL(previewUrl);
+  }, [bannerFile]);
   useEffect(() => {
     let active = true;
 
@@ -59,6 +75,7 @@ export function UserProfile({
         setProfile(user);
         setDisplayName(user.display_name ?? "");
         setCountry(user.country ?? "");
+        setArtistBio(user.artist_bio ?? "");
         saveCurrentUser(user);
       } catch (error) {
         if (active) setProfileError(errorMessage(error));
@@ -75,9 +92,11 @@ export function UserProfile({
 
   useEffect(() => {
     if (profileLoading) return;
+    const role = profile?.role?.toUpperCase();
+    const canPublish = role === "ARTIST" || role === "ADMIN";
     setActiveSection(
-      initialSection === "creator" && !isCreatorRole(profile?.role)
-        ? "profile"
+      (initialSection === "creator" || initialSection === "albums") && !canPublish
+        ? "artist"
         : initialSection,
     );
   }, [initialSection, profile?.role, profileLoading]);
@@ -119,12 +138,79 @@ export function UserProfile({
     }
   }
 
+  async function submitArtistApplication(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setArtistError(null);
+    setArtistNotice(null);
+    setSavingArtist(true);
+    try {
+      const updated = await applyForArtist(applicationMessage);
+      setProfile(updated);
+      saveCurrentUser(updated);
+      setArtistNotice("Tu solicitud de artista se ha enviado para revisión.");
+    } catch (error) {
+      setArtistError(errorMessage(error));
+    } finally {
+      setSavingArtist(false);
+    }
+  }
+
+  async function saveArtistProfile(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!profile) return;
+    setArtistError(null);
+    setArtistNotice(null);
+    setSavingArtist(true);
+    try {
+      const uploaded = bannerFile ? await uploadProfileImage(bannerFile) : null;
+      const updated = await updateMyProfile(profile.id, {
+        display_name: profile.display_name ?? "",
+        country: profile.country ?? "",
+        artist_bio: artistBio,
+        ...(uploaded ? { banner_image: uploaded.image.url } : {}),
+      });
+      setProfile(updated);
+      setArtistBio(updated.artist_bio ?? "");
+      setBannerFile(null);
+      saveCurrentUser(updated);
+      setArtistNotice("Tu perfil público se ha actualizado.");
+    } catch (error) {
+      setArtistError(errorMessage(error));
+    } finally {
+      setSavingArtist(false);
+    }
+  }
+
   const avatarUrl = profile?.images?.[0]?.url;
-  const creator = isCreatorRole(profile?.role);
+  const role = profile?.role?.toUpperCase();
+  const isArtist =
+    role === "ARTIST" && profile?.artist_application_status === "APPROVED";
+  const canPublish = isArtist || role === "ADMIN";
+  const isAdmin = role === "ADMIN";
   const sections: { id: ProfileSection; label: string; icon: LucideIcon }[] = [
     { id: "profile", label: "Perfil personal", icon: UserRound },
-    ...(creator ? [{ id: "creator" as const, label: "Crear contenido", icon: Upload }] : []),
-    ...(creator ? [{ id: "albums" as const, label: "Gestionar álbumes", icon: Disc3 }] : []),
+    ...(!isAdmin
+      ? [
+          {
+            id: "artist" as const,
+            label: isArtist
+              ? "Perfil público"
+              : profile?.artist_application_status === "PENDING"
+                ? "Solicitud de artista"
+                : "Ser artista",
+            icon: BadgeCheck,
+          },
+        ]
+      : []),
+    ...(canPublish
+      ? [
+          { id: "creator" as const, label: "Crear contenido", icon: Upload },
+          { id: "albums" as const, label: "Gestionar álbumes", icon: Disc3 },
+        ]
+      : []),
+    ...(isAdmin
+      ? [{ id: "admin" as const, label: "Revisiones", icon: BadgeCheck }]
+      : []),
     { id: "settings", label: "Ajustes de cuenta", icon: Settings2 },
   ];
 
@@ -222,12 +308,165 @@ export function UserProfile({
                 </section>
               )}
 
-              {activeSection === "creator" && creator && (
-                <CreatorStudio user={profile} initialView="upload" />
+              {activeSection === "artist" && (
+                isArtist ? (
+                  <section className="space-y-5">
+                    <div className="flex flex-wrap items-end justify-between gap-4">
+                      <div>
+                        <p className="font-[DM_Mono] text-[10px] uppercase tracking-[0.2em] text-white/50">
+                          Perfil de artista verificado
+                        </p>
+                        <h3 className="mt-2 text-2xl font-semibold tracking-[-0.04em]">
+                          Tu perfil público
+                        </h3>
+                        <p className="mt-1 text-sm text-white/60">
+                          Personaliza tu banner y biografía. Solo se mostrarán lanzamientos aprobados.
+                        </p>
+                      </div>
+                      <a
+                        href={`/artists/${profile.id}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-sm font-medium text-red-400 hover:text-red-300"
+                      >
+                        Ver perfil público
+                      </a>
+                    </div>
+                    <form
+                      onSubmit={saveArtistProfile}
+                      className="space-y-5 rounded-xl border border-white/15 bg-[#101010] p-5 md:p-6"
+                    >
+                      {(bannerPreviewUrl || profile.banner_image) && (
+                        <div className="aspect-[3/1] overflow-hidden rounded-lg border border-white/10 bg-[#1a1a1a]">
+                          <img
+                            src={bannerPreviewUrl ?? profile.banner_image ?? ""}
+                            alt="Vista previa del banner"
+                            className="size-full object-cover"
+                          />
+                        </div>
+                      )}
+                      <div className="space-y-2">
+                        <Label htmlFor="artist-banner" className="text-white/80">
+                          Banner público (JPEG, PNG o WebP; máximo 10 MB)
+                        </Label>
+                        <Input
+                          id="artist-banner"
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp"
+                          onChange={(event) => {
+                            const file = event.currentTarget.files?.[0] ?? null;
+                            setBannerFile(file);
+                            setArtistError(
+                              file && file.size > MAX_IMAGE_BYTES
+                                ? "La imagen supera el límite de 10 MB."
+                                : null,
+                            );
+                          }}
+                          className="border-white/15 bg-[#1a1a1a] text-white file:text-white"
+                        />
+                        {bannerFile && (
+                          <p className="truncate text-xs text-white/55">{bannerFile.name}</p>
+                        )}
+                      </div>
+                      <div className="space-y-2">
+                        <Label htmlFor="artist-bio" className="text-white/80">
+                          Biografía pública
+                        </Label>
+                        <textarea
+                          id="artist-bio"
+                          value={artistBio}
+                          onChange={(event) => setArtistBio(event.target.value)}
+                          maxLength={2000}
+                          rows={5}
+                          className="w-full rounded-md border border-white/15 bg-[#1a1a1a] px-3 py-2 text-sm text-white outline-none focus-visible:border-white/50"
+                          placeholder="Cuéntale al público quién eres y qué creas."
+                        />
+                      </div>
+                      {artistError && (
+                        <p role="alert" className="text-sm text-red-300">{artistError}</p>
+                      )}
+                      {artistNotice && (
+                        <p role="status" className="text-sm text-emerald-300">{artistNotice}</p>
+                      )}
+                      <Button
+                        type="submit"
+                        disabled={savingArtist || Boolean(bannerFile && bannerFile.size > MAX_IMAGE_BYTES)}
+                        className="bg-white text-black hover:bg-white/85"
+                      >
+                        {savingArtist ? "Guardando…" : "Guardar perfil público"}
+                      </Button>
+                    </form>
+                  </section>
+                ) : (
+                  <section className="max-w-2xl space-y-5">
+                    <div>
+                      <p className="font-[DM_Mono] text-[10px] uppercase tracking-[0.2em] text-white/50">
+                        Solicitud de artista
+                      </p>
+                      <h3 className="mt-2 text-2xl font-semibold tracking-[-0.04em]">
+                        Publica como artista
+                      </h3>
+                      <p className="mt-1 text-sm text-white/60">
+                        Un administrador revisará tu solicitud. Cuando se apruebe, podrás crear tu perfil público y enviar contenido para revisión.
+                      </p>
+                    </div>
+                    {profile.artist_application_status === "PENDING" ? (
+                      <p className="rounded-xl border border-amber-400/25 bg-amber-400/5 p-5 text-sm text-amber-100">
+                        Tu solicitud está pendiente de revisión por un administrador.
+                      </p>
+                    ) : (
+                      <form
+                        onSubmit={submitArtistApplication}
+                        className="space-y-4 rounded-xl border border-white/15 bg-[#101010] p-5 md:p-6"
+                      >
+                        {profile.artist_application_status === "REJECTED" && (
+                          <p className="text-sm text-white/60">
+                            La solicitud anterior no fue aprobada. Puedes enviar una nueva con más información.
+                          </p>
+                        )}
+                        <div className="space-y-2">
+                          <Label htmlFor="artist-application-message" className="text-white/80">
+                            Cuéntanos sobre tu proyecto
+                          </Label>
+                          <textarea
+                            id="artist-application-message"
+                            value={applicationMessage}
+                            onChange={(event) => setApplicationMessage(event.target.value)}
+                            minLength={20}
+                            maxLength={2000}
+                            required
+                            rows={5}
+                            className="w-full rounded-md border border-white/15 bg-[#1a1a1a] px-3 py-2 text-sm text-white outline-none focus-visible:border-white/50"
+                            placeholder="Describe qué tipo de contenido creas y comparte enlaces o contexto relevante."
+                          />
+                        </div>
+                        {artistError && (
+                          <p role="alert" className="text-sm text-red-300">{artistError}</p>
+                        )}
+                        {artistNotice && (
+                          <p role="status" className="text-sm text-emerald-300">{artistNotice}</p>
+                        )}
+                        <Button
+                          type="submit"
+                          disabled={savingArtist || applicationMessage.trim().length < 20}
+                          className="bg-white text-black hover:bg-white/85"
+                        >
+                          {savingArtist ? "Enviando…" : "Solicitar aprobación"}
+                        </Button>
+                      </form>
+                    )}
+                  </section>
+                )
               )}
 
-              {activeSection === "albums" && creator && (
-                <CreatorStudio user={profile} initialView="albums" />
+              {activeSection === "admin" && isAdmin && <ArtistAdminPanel />}
+
+              {activeSection === "creator" && (
+                canPublish && <CreatorStudio user={profile} initialView="upload" />
+              )}
+
+              {activeSection === "albums" && (
+                canPublish && <CreatorStudio user={profile} initialView="albums" />
               )}
 
               {activeSection === "settings" && (

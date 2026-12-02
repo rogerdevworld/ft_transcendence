@@ -3,15 +3,20 @@ use axum::{
     extract::{Path, State},
     http::StatusCode,
 };
-use sea_orm::{ActiveModelTrait, EntityTrait, Set};
+use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
 
 use crate::{
+    entities::track_asset::{Column as TrackAssetColumn, Entity as TrackAsset},
     error::AppError,
     features::{
         catalog::authz::{CurrentUser, ensure_owner_or_admin, user_role_from_db, user_role_to_db},
         catalog::dto::{UserRole, parse_images, serialize_images},
+        tracks::{handlers::to_response as track_to_response, model::Entity as Track},
         users::{
-            dto::{CreateUserDto, UpdateUserDto, UserResponse},
+            dto::{
+                ArtistApplicationDto, ArtistPublicProfileResponse, CreateUserDto, UpdateUserDto,
+                UserResponse,
+            },
             model::{self, Entity as User},
         },
     },
@@ -66,6 +71,9 @@ fn to_response(user: model::Model) -> UserResponse {
         subscription_plan: user.subscription_plan,
         country: user.country,
         images,
+        artist_bio: user.artist_bio,
+        banner_image: user.banner_image,
+        artist_application_status: user.artist_application_status,
         followers_total: 0,
         uri: format!("app:user:{}", user.id),
     }
@@ -165,6 +173,17 @@ pub async fn update(
         .await?
         .ok_or_else(|| AppError::NotFound(format!("Usuario {} no encontrado", id)))?;
 
+    let is_verified_artist = user_role_from_db(&existing.role) == UserRole::Artist
+        && existing.artist_application_status == "APPROVED";
+    if (payload.artist_bio.is_some() || payload.banner_image.is_some())
+        && current_user.role != UserRole::Admin
+        && !is_verified_artist
+    {
+        return Err(AppError::Forbidden(
+            "Solo artistas aprobados pueden editar su perfil público".to_string(),
+        ));
+    }
+
     let mut active: model::ActiveModel = existing.into();
 
     if let Some(display_name) = payload.display_name {
@@ -199,9 +218,103 @@ pub async fn update(
     if let Some(images) = payload.images {
         active.images = Set(serialize_images(&Some(images)));
     }
+    if let Some(artist_bio) = payload.artist_bio {
+        let normalized = artist_bio.trim();
+        if normalized.chars().count() > 2000 {
+            return Err(AppError::BadRequest(
+                "La biografía no puede superar los 2000 caracteres".to_string(),
+            ));
+        }
+        active.artist_bio = Set(if normalized.is_empty() {
+            None
+        } else {
+            Some(normalized.to_string())
+        });
+    }
+    if let Some(banner_image) = payload.banner_image {
+        let normalized = banner_image.trim();
+        active.banner_image = Set(if normalized.is_empty() {
+            None
+        } else {
+            Some(normalized.to_string())
+        });
+    }
 
     let updated = active.update(&state.db).await?;
     Ok(Json(to_response(updated)))
+}
+
+// POST /api/users/me/artist-application
+pub async fn apply_for_artist(
+    State(state): State<AppState>,
+    current_user: CurrentUser,
+    Json(payload): Json<ArtistApplicationDto>,
+) -> Result<Json<UserResponse>, AppError> {
+    if current_user.role != UserRole::Listener {
+        return Err(AppError::BadRequest(
+            "Solo las cuentas personales pueden solicitar el perfil de artista".to_string(),
+        ));
+    }
+    let message = payload.message.trim();
+    if message.chars().count() < 20 || message.chars().count() > 2000 {
+        return Err(AppError::BadRequest(
+            "La solicitud debe tener entre 20 y 2000 caracteres".to_string(),
+        ));
+    }
+
+    let found = User::find_by_id(current_user.id)
+        .one(&state.db)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Usuario autenticado no encontrado".to_string()))?;
+    if found.artist_application_status == "PENDING" {
+        return Err(AppError::BadRequest(
+            "Ya tienes una solicitud de artista pendiente".to_string(),
+        ));
+    }
+
+    let mut active: model::ActiveModel = found.into();
+    active.artist_application_status = Set("PENDING".to_string());
+    active.artist_application_message = Set(Some(message.to_string()));
+    Ok(Json(to_response(active.update(&state.db).await?)))
+}
+
+// GET /api/artists/{id}
+pub async fn get_public_artist_profile(
+    State(state): State<AppState>,
+    Path(id): Path<i32>,
+) -> Result<Json<ArtistPublicProfileResponse>, AppError> {
+    let user = User::find_by_id(id)
+        .one(&state.db)
+        .await?
+        .filter(|user| {
+            user_role_from_db(&user.role) == UserRole::Artist
+                && user.artist_application_status == "APPROVED"
+        })
+        .ok_or_else(|| AppError::NotFound("Perfil de artista no encontrado".to_string()))?;
+
+    let tracks = Track::find()
+        .filter(crate::features::tracks::model::Column::OwnerId.eq(user.id))
+        .filter(crate::features::tracks::model::Column::Status.eq("PUBLISHED"))
+        .all(&state.db)
+        .await?;
+    let mut releases = Vec::with_capacity(tracks.len());
+    for track in tracks {
+        let asset = TrackAsset::find()
+            .filter(TrackAssetColumn::TrackId.eq(track.id))
+            .one(&state.db)
+            .await?;
+        releases.push(track_to_response(track, asset));
+    }
+
+    Ok(Json(ArtistPublicProfileResponse {
+        id: user.id,
+        display_name: user.display_name,
+        artist_bio: user.artist_bio,
+        banner_image: user.banner_image,
+        images: parse_images(&user.images),
+        country: user.country,
+        releases,
+    }))
 }
 
 // DELETE /api/users/{id}

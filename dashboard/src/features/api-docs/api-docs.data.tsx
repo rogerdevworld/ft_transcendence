@@ -45,8 +45,7 @@ export interface ApiEndpoint {
  *      por token y perfil, resuelve/vincula/crea el usuario en `users` (`google_id` / `intra_id` o `email`) y
  *      abre la misma sesión en Redis (`auth:session:{token}`, TTL 86400s) devolviendo `access_token` (`Bearer`).
  * - Peticiones autenticadas -> Se envía `Authorization: Bearer <access_token>` en las cabeceras;
- *   el extractor `CurrentUser` lee la sesión desde Redis y los helpers `ensure_creator_or_admin` /
- *   `ensure_owner_or_admin` validan permisos según `UserRole`.
+ *   `CurrentUser` resuelve el rol vigente y las acciones de publicación exigen artista aprobado o ADMIN.
  */
 export const AUTH_FLOW_DOC = {
   steps: [
@@ -72,7 +71,7 @@ export const AUTH_FLOW_DOC = {
       step: 4,
       endpoint: "Header Authorization: Bearer <token>",
       detail:
-        "Resuelto en backend vía extractor CurrentUser y validado con ensure_creator_or_admin / ensure_owner_or_admin.",
+        "Resuelto en backend vía extractor CurrentUser; publicar requiere ARTIST aprobado o ADMIN y los cambios se limitan al propietario.",
     },
   ],
 } as const;
@@ -237,12 +236,11 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     path: "/api/tracks/{id}/moderate",
     summary: "Moderar pista (aprobar, revisar, banear o eliminar)",
     description:
-      "Cambia el estado de la pista (PUBLISHED, UNDER_REVIEW, BANNED) o elimina la pista y su asset físico en disco.",
+      "Solo ADMIN puede aprobar, rechazar o devolver a revisión un lanzamiento. Los archivos pendientes no aparecen en catálogo ni se pueden reproducir.",
     authRequired: true,
     sampleBody: {
       action: "UNDER_REVIEW",
       reason: "Revisión de derechos / audio",
-      admin_id: 1,
     },
     sampleResponse: {
       track_id: 12,
@@ -271,8 +269,8 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     method: "GET",
     path: "/api/albums",
     summary: "Listar álbumes",
-    description: "Devuelve álbumes con su conteo de pistas (`tracks_count`), estado y portadas.",
-    authRequired: false,
+    description: "Devuelve álbumes publicados y los álbumes propios pendientes del usuario autenticado. ADMIN puede verlos todos.",
+    authRequired: true,
     sampleResponse: [
       {
         id: 1,
@@ -293,7 +291,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     path: "/api/albums",
     summary: "Crear álbum y vincular pistas",
     description:
-      "Crea un álbum propiedad del usuario autenticado, guarda sus imágenes y asocia las pistas indicadas. Requiere rol ARTIST, CREATOR o ADMIN; los álbumes de creadores empiezan como DRAFT.",
+      "Crea un álbum y asocia pistas propias. Requiere ARTIST aprobado o ADMIN; los álbumes de artistas quedan UNDER_REVIEW hasta que ADMIN los apruebe.",
     authRequired: true,
     sampleBody: {
       title: "Demo Album",
@@ -309,8 +307,8 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     method: "GET",
     path: "/api/albums/{id}",
     summary: "Obtener detalle de álbum",
-    description: "Devuelve información del álbum, `tracks_count` y las pistas vinculadas.",
-    authRequired: false,
+    description: "Devuelve información del álbum y pistas vinculadas si está publicado o pertenece al usuario autenticado.",
+    authRequired: true,
     sampleResponse: {
       id: 1,
       title: "Demo Album",
@@ -325,7 +323,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     path: "/api/albums/{id}",
     summary: "Editar álbum y vincular/desvincular pistas",
     description:
-      "El propietario o ADMIN puede editar metadatos e imágenes, añadir `add_track_ids` y desvincular `remove_track_ids` (`album_id = null`) sin borrar pistas. Cambiar `status` requiere ADMIN.",
+      "El artista propietario o ADMIN puede editar metadatos e imágenes y administrar pistas asociadas. Cada edición del artista devuelve el álbum a UNDER_REVIEW; solo ADMIN puede cambiar el estado directamente.",
     authRequired: true,
     sampleBody: {
       title: "Demo Album Editado",
@@ -339,6 +337,17 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       tracks_count: 1,
       tracks: [{ id: 1 }],
     },
+  },
+  {
+    id: "albums-moderate",
+    module: "albums",
+    method: "POST",
+    path: "/api/albums/{id}/moderate",
+    summary: "Moderar álbum",
+    description: "Solo ADMIN puede cambiar el estado de publicación y dejar una nota de moderación.",
+    authRequired: true,
+    sampleBody: { status: "PUBLISHED", moderation_note: "Aprobado" },
+    sampleResponse: { id: 1, title: "Demo Album", status: "PUBLISHED" },
   },
   {
     id: "albums-delete",
@@ -427,7 +436,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     method: "GET",
     path: "/api/users/me",
     summary: "Perfil del usuario autenticado",
-    description: "Devuelve los datos de cuenta del usuario autenticado, incluyendo rol, plan, país e imágenes.",
+    description: "Devuelve datos de cuenta, estado de solicitud de artista y campos del perfil público.",
     authRequired: true,
     sampleResponse: {
       id: 1,
@@ -437,6 +446,9 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       subscription_plan: "FREE",
       country: "ES",
       images: [],
+      artist_application_status: "NONE",
+      artist_bio: null,
+      banner_image: null,
     },
   },
   {
@@ -456,7 +468,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     path: "/api/users/{id}",
     summary: "Actualizar perfil de usuario",
     description:
-      "Permite al propio usuario o a un administrador actualizar nombre visible, país e imágenes. Solo un administrador puede cambiar el plan.",
+      "Permite actualizar datos personales. Solo un artista aprobado puede editar su biografía y banner público; solo ADMIN puede cambiar el plan.",
     authRequired: true,
     sampleBody: { display_name: "DJ Nova", country: "ES", images: [] },
     sampleResponse: {
@@ -469,7 +481,17 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       images: [],
     },
   },
-
+  {
+    id: "artist-application",
+    module: "artists",
+    method: "POST",
+    path: "/api/users/me/artist-application",
+    summary: "Solicitar aprobación como artista",
+    description: "Un usuario LISTENER envía una presentación de 20 a 2000 caracteres. ADMIN debe aprobar la solicitud antes de que pueda publicar.",
+    authRequired: true,
+    sampleBody: { message: "Soy productor musical y quiero publicar mis lanzamientos..." },
+    sampleResponse: { role: "LISTENER", artist_application_status: "PENDING" },
+  },
   {
     id: "users-create",
     module: "users",
@@ -512,9 +534,15 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     method: "GET",
     path: "/api/artists/{id}",
     summary: "Detalle de artista y discografía",
-    description: "Devuelve biografía, lanzamientos y pistas asociadas al artista.",
+    description: "Devuelve el perfil público de un artista aprobado, su banner y solo lanzamientos publicados.",
     authRequired: false,
-    sampleResponse: { id: 7, name: "Kairo Wave", tracks_count: 14 },
+    sampleResponse: {
+      id: 7,
+      display_name: "Kairo Wave",
+      artist_bio: "Productor musical.",
+      banner_image: "/api/uploads/images/banner.webp",
+      releases: [],
+    },
   },
   {
     id: "studio-releases",
@@ -523,7 +551,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     path: "/api/me/studio/releases",
     summary: "Lanzamientos del creador en Studio",
     description:
-      "Lista los lanzamientos propios del usuario autenticado con rol ARTIST o CREATOR. Incluye album_id, owner_id e imágenes. ADMIN puede consultar todos.",
+      "Lista los lanzamientos propios del artista aprobado y su estado de moderación. ADMIN puede consultar todos.",
     authRequired: true,
     sampleResponse: [
       {
@@ -559,7 +587,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     path: "/api/uploads/media",
     summary: "Subir audio o vídeo de creador",
     description:
-      "Recibe multipart con `file`, `title`, `artist`, `media_kind` opcional (AUDIO, VIDEO, PODCAST o AUDIOBOOK), `album_id` opcional e `images` como JSON de portadas. Máximo 500 MB para el medio y 10 MB por imagen. Requiere rol ARTIST, CREATOR o ADMIN; álbum y pista deben pertenecer al usuario autenticado (ADMIN puede gestionar todos).",
+      "Recibe multipart con `file`, `title`, `artist`, `media_kind` opcional (AUDIO, VIDEO, PODCAST o AUDIOBOOK), `album_id` opcional e `images` como JSON de portadas. Máximo 500 MB para el medio y 10 MB por imagen. Requiere ARTIST aprobado o ADMIN. Los envíos de artistas quedan UNDER_REVIEW hasta aprobación administrativa.",
     authRequired: true,
     sampleBody: {
       file: "<archivo multipart>",
@@ -842,6 +870,34 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     sampleResponse: {
       users: [{ id: 1, email: "user@example.com", role: "user", status: "active" }],
     },
+  },
+  {
+    id: "admin-artist-applications",
+    module: "admins",
+    method: "GET",
+    path: "/api/admin/artist-applications",
+    summary: "Solicitudes de perfil de artista pendientes",
+    description: "Solo ADMIN puede listar solicitudes pendientes y revisar la presentación del usuario.",
+    authRequired: true,
+    sampleResponse: [
+      {
+        id: 7,
+        display_name: "DJ Nova",
+        email: "dj@example.com",
+        message: "Soy productor musical...",
+      },
+    ],
+  },
+  {
+    id: "admin-moderate-artist-application",
+    module: "admins",
+    method: "POST",
+    path: "/api/admin/artist-applications/{id}",
+    summary: "Aprobar o rechazar artista",
+    description: "Solo ADMIN puede resolver una solicitud. Al aprobar, asigna ARTIST y habilita el perfil público y el envío de contenido.",
+    authRequired: true,
+    sampleBody: { decision: "APPROVE" },
+    sampleResponse: { id: 7, display_name: "DJ Nova" },
   },
 
   // WEBRTC SIGNALING

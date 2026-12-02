@@ -78,7 +78,7 @@ pub async fn login(
         return Err(AppError::Unauthorized);
     }
 
-    let role = UserRole::Listener;
+    let role = role_from_db_str(&user.role);
     let challenge_id = Uuid::new_v4().to_string();
     let code = generate_6_digit_code();
 
@@ -182,8 +182,11 @@ pub async fn verify_2fa(
             display_name: user.display_name,
             role: challenge.role,
             subscription_plan: user.subscription_plan,
-            country: None,
-            images: Vec::new(),
+            country: user.country,
+            images: crate::features::catalog::dto::parse_images(&user.images),
+            artist_bio: user.artist_bio,
+            banner_image: user.banner_image,
+            artist_application_status: user.artist_application_status,
             followers_total: 0,
             uri: format!("app:user:{}", user.id),
         },
@@ -239,7 +242,8 @@ fn oauth_state_key(provider: &str, state_token: &str) -> String {
 fn role_from_db_str(raw: &str) -> UserRole {
     match raw.trim().to_lowercase().as_str() {
         "admin" => UserRole::Admin,
-        "creator" | "artist" => UserRole::Creator,
+        "artist" => UserRole::Artist,
+        "creator" => UserRole::Creator,
         _ => UserRole::Listener,
     }
 }
@@ -276,7 +280,10 @@ async fn create_oauth_session_response(
             role,
             subscription_plan: user.subscription_plan,
             country: user.country,
-            images: Vec::new(),
+            images: crate::features::catalog::dto::parse_images(&user.images),
+            artist_bio: user.artist_bio,
+            banner_image: user.banner_image,
+            artist_application_status: user.artist_application_status,
             followers_total: 0,
             uri: format!("app:user:{}", user.id),
         },

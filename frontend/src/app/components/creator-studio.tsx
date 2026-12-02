@@ -31,6 +31,19 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "Ha ocurrido un error inesperado.";
 }
 
+function statusLabel(status: StudioRelease["status"]): string {
+  switch (status) {
+    case "UNDER_REVIEW":
+      return "PENDIENTE DE REVISIÓN";
+    case "PUBLISHED":
+      return "PUBLICADO";
+    case "REJECTED":
+      return "RECHAZADO";
+    default:
+      return status;
+  }
+}
+
 function validImageFiles(files: File[]): boolean {
   return files.every((file) => file.size <= MAX_IMAGE_BYTES);
 }
@@ -174,7 +187,7 @@ export function CreatorStudio({
         ...(mediaAlbumId ? { albumId: Number(mediaAlbumId) } : {}),
         ...(images.length ? { images } : {}),
       });
-      setMediaNotice(`Se ha subido "${result.title}" correctamente.`);
+      setMediaNotice(`"${result.title}" se ha subido y está pendiente de aprobación.`);
       setMediaTitle("");
       setMediaFile(null);
       setMediaImageFiles([]);
@@ -267,7 +280,7 @@ export function CreatorStudio({
         <p className="mt-1 text-sm text-white/60">
           {initialView === "albums"
             ? "Organiza tus lanzamientos y portadas en álbumes."
-            : "Sube audio, podcasts, audiolibros o vídeo, y organízalos en álbumes."}
+            : "Crea y publica audio, vídeo, podcasts o audiolibros desde tu cuenta. Organízalos en álbumes."}
         </p>
       </div>
 
@@ -438,7 +451,7 @@ export function CreatorStudio({
                         </div>
                       </div>
                       <span className="shrink-0 rounded-full border border-white/15 px-2.5 py-1 font-[DM_Mono] text-[10px] uppercase text-white/70">
-                        {release.status}
+                        {statusLabel(release.status)}
                       </span>
                     </li>
                   ))}
@@ -493,7 +506,7 @@ export function CreatorStudio({
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-semibold">{album.title}</p>
                     <p className="truncate text-xs text-white/55">
-                      {album.artist} · {album.tracks_count} pista(s) · {album.status}
+                      {album.artist} · {album.tracks_count} pista(s) · {statusLabel(album.status)}
                     </p>
                   </div>
                   <Button

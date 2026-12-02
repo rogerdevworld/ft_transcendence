@@ -11,6 +11,9 @@ use crate::{
     entities::albums::Entity as Album,
     error::AppError,
     features::{
+        catalog::authz::{
+            CurrentUser, ensure_admin, ensure_artist_or_admin, ensure_owner_or_admin,
+        },
         catalog::dto::{
             MediaAssetDto, MediaKind, PublishStatus, SourceKind, parse_images, serialize_images,
         },
@@ -48,6 +51,7 @@ pub fn parse_source_kind(raw: &str) -> SourceKind {
 pub fn status_to_db(status: &PublishStatus) -> String {
     match status {
         PublishStatus::Published => "PUBLISHED".to_string(),
+        PublishStatus::UnderReview => "UNDER_REVIEW".to_string(),
         other => format!("{other:?}").to_ascii_uppercase(),
     }
 }
@@ -55,6 +59,9 @@ pub fn status_to_db(status: &PublishStatus) -> String {
 pub fn parse_publish_status(raw: &str) -> PublishStatus {
     match raw.trim().to_ascii_uppercase().as_str() {
         "DRAFT" => PublishStatus::Draft,
+        "PROCESSING" => PublishStatus::Processing,
+        "UNDER_REVIEW" => PublishStatus::UnderReview,
+        "REJECTED" | "BANNED" => PublishStatus::Rejected,
         "ARCHIVED" => PublishStatus::Archived,
         "HIDDEN" => PublishStatus::Hidden,
         _ => PublishStatus::Published,
@@ -98,7 +105,7 @@ pub fn serialize_lyrics(lines: &Option<Vec<LyricLine>>) -> Option<String> {
     serde_json::to_string(&cleaned).ok()
 }
 
-fn to_response(
+pub(crate) fn to_response(
     track: model::Model,
     asset: Option<crate::entities::track_asset::Model>,
 ) -> TrackResponse {
@@ -144,8 +151,10 @@ async fn ensure_album_exists(
 // POST /api/tracks
 pub async fn create(
     State(state): State<AppState>,
+    current_user: CurrentUser,
     Json(payload): Json<CreateTrackDto>,
 ) -> Result<(StatusCode, Json<TrackResponse>), AppError> {
+    ensure_artist_or_admin(&current_user)?;
     let title = payload.title.trim().to_string();
     let artist = payload.artist.trim().to_string();
 
@@ -166,7 +175,11 @@ pub async fn create(
         .map(|s| !s.trim().is_empty())
         .unwrap_or(false);
     let source_kind = normalize_source_kind(payload.source_kind, has_external);
-    let publish_status = payload.status.unwrap_or(PublishStatus::Published);
+    let publish_status = if current_user.role == crate::features::catalog::dto::UserRole::Admin {
+        payload.status.unwrap_or(PublishStatus::Published)
+    } else {
+        PublishStatus::UnderReview
+    };
     let images_json = serialize_images(&payload.images);
     let lyrics_json = serialize_lyrics(&payload.lyrics);
     let local_file_meta = match &payload.file_path {
@@ -186,7 +199,13 @@ pub async fn create(
         media_kind: Set(media_kind.clone()),
         source_kind: Set(source_kind),
         status: Set(status_to_db(&publish_status)),
-        owner_id: Set(payload.owner_id),
+        owner_id: Set(
+            if current_user.role == crate::features::catalog::dto::UserRole::Admin {
+                payload.owner_id
+            } else {
+                Some(current_user.id)
+            },
+        ),
         external_source: Set(payload.external_source),
         external_id: Set(payload.external_id),
         duration_secs: Set(payload.duration_secs.unwrap_or(0).max(0)),
@@ -232,7 +251,10 @@ pub async fn create(
 
 // GET /api/tracks
 pub async fn list(State(state): State<AppState>) -> Result<Json<Vec<TrackResponse>>, AppError> {
-    let tracks = Track::find().all(&state.db).await?;
+    let tracks = Track::find()
+        .filter(model::Column::Status.eq("PUBLISHED"))
+        .all(&state.db)
+        .await?;
     let mut result = Vec::with_capacity(tracks.len());
 
     for t in tracks {
@@ -254,6 +276,7 @@ pub async fn get_by_id(
     let track = Track::find_by_id(id)
         .one(&state.db)
         .await?
+        .filter(|track| track.status == "PUBLISHED")
         .ok_or_else(|| AppError::NotFound(format!("Pista {} no encontrada", id)))?;
 
     let asset = TrackAsset::find()
@@ -268,12 +291,15 @@ pub async fn get_by_id(
 pub async fn update(
     State(state): State<AppState>,
     Path(id): Path<i32>,
+    current_user: CurrentUser,
     Json(payload): Json<UpdateTrackDto>,
 ) -> Result<Json<TrackResponse>, AppError> {
+    ensure_artist_or_admin(&current_user)?;
     let track = Track::find_by_id(id)
         .one(&state.db)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("Pista {} no encontrada", id)))?;
+    ensure_owner_or_admin(&current_user, track.owner_id)?;
 
     if let Some(album_id) = payload.album_id {
         ensure_album_exists(&state.db, album_id).await?;
@@ -315,8 +341,13 @@ pub async fn update(
         active.media_kind = Set(normalize_media_kind(Some(raw_kind.to_string())));
     }
 
-    if let Some(status) = payload.status {
+    if current_user.role == crate::features::catalog::dto::UserRole::Admin
+        && let Some(status) = payload.status
+    {
         active.status = Set(status_to_db(&status));
+    }
+    if current_user.role != crate::features::catalog::dto::UserRole::Admin {
+        active.status = Set("UNDER_REVIEW".to_string());
     }
 
     if let Some(duration_secs) = payload.duration_secs {
@@ -349,11 +380,14 @@ pub async fn update(
 pub async fn delete(
     State(state): State<AppState>,
     Path(id): Path<i32>,
+    current_user: CurrentUser,
 ) -> Result<StatusCode, AppError> {
+    ensure_artist_or_admin(&current_user)?;
     let track = Track::find_by_id(id)
         .one(&state.db)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("Pista {} no encontrada", id)))?;
+    ensure_owner_or_admin(&current_user, track.owner_id)?;
 
     if let Some(asset) = TrackAsset::find()
         .filter(crate::entities::track_asset::Column::TrackId.eq(track.id))
@@ -375,8 +409,10 @@ pub async fn delete(
 pub async fn enhance(
     State(state): State<AppState>,
     Path(id): Path<i32>,
+    current_user: CurrentUser,
     Json(payload): Json<EnhanceTrackDto>,
 ) -> Result<Json<EnhanceTrackResponse>, AppError> {
+    ensure_admin(&current_user)?;
     let track = Track::find_by_id(id)
         .one(&state.db)
         .await?
@@ -529,6 +565,7 @@ use crate::features::tracks::dto::{ModerateTrackDto, ModerateTrackResponse};
 fn normalize_moderation_action(raw: &str) -> Result<(&'static str, bool), AppError> {
     match raw.trim().to_uppercase().as_str() {
         "APPROVE" | "APPROVED" | "PUBLISH" | "PUBLISHED" => Ok(("PUBLISHED", false)),
+        "REJECT" | "REJECTED" => Ok(("REJECTED", false)),
         "REVIEW" | "UNDER_REVIEW" | "OBSERVATION" => Ok(("UNDER_REVIEW", false)),
         "BAN" | "BANNED" | "BLOCK" | "BLOCKED" => Ok(("BANNED", false)),
         "DELETE" | "DELETED" | "REMOVE" => Ok(("DELETED", true)),
@@ -543,8 +580,10 @@ fn normalize_moderation_action(raw: &str) -> Result<(&'static str, bool), AppErr
 pub async fn moderate(
     State(state): State<AppState>,
     Path(id): Path<i32>,
+    current_user: CurrentUser,
     Json(payload): Json<ModerateTrackDto>,
 ) -> Result<Json<ModerateTrackResponse>, AppError> {
+    ensure_admin(&current_user)?;
     let track = Track::find_by_id(id)
         .one(&state.db)
         .await?
@@ -574,7 +613,7 @@ pub async fn moderate(
             current_status: "DELETED".to_string(),
             deleted: true,
             reason: payload.reason,
-            admin_id: payload.admin_id,
+            admin_id: Some(current_user.id),
         }));
     }
 
@@ -588,6 +627,33 @@ pub async fn moderate(
         current_status: target_status.to_string(),
         deleted: false,
         reason: payload.reason,
-        admin_id: payload.admin_id,
+        admin_id: Some(current_user.id),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{normalize_moderation_action, parse_publish_status, status_to_db};
+    use crate::features::catalog::dto::PublishStatus;
+
+    #[test]
+    fn under_review_status_round_trips() {
+        assert_eq!(status_to_db(&PublishStatus::UnderReview), "UNDER_REVIEW");
+        assert_eq!(
+            parse_publish_status("UNDER_REVIEW"),
+            PublishStatus::UnderReview
+        );
+    }
+
+    #[test]
+    fn moderation_can_publish_or_reject_pending_content() {
+        assert_eq!(
+            normalize_moderation_action("approve").unwrap(),
+            ("PUBLISHED", false)
+        );
+        assert_eq!(
+            normalize_moderation_action("reject").unwrap(),
+            ("REJECTED", false)
+        );
+    }
 }

@@ -6,7 +6,7 @@ use crate::{
     features::{
         albums::handlers::parse_publish_status,
         catalog::{
-            authz::{CurrentUser, ensure_creator_or_admin},
+            authz::{CurrentUser, ensure_artist_or_admin},
             dto::{MediaKind, SourceKind, UserRole, parse_images},
         },
         studio::dto::StudioReleaseDto,
@@ -37,7 +37,7 @@ pub async fn list_releases(
     State(state): State<AppState>,
     current_user: CurrentUser,
 ) -> Result<Json<Vec<StudioReleaseDto>>, AppError> {
-    ensure_creator_or_admin(&current_user)?;
+    ensure_artist_or_admin(&current_user)?;
     let tracks = if current_user.role == UserRole::Admin {
         Track::find().all(&state.db).await?
     } else {

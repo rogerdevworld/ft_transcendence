@@ -6,6 +6,9 @@ export interface AuthUser {
   subscription_plan?: string;
   country?: string | null;
   images?: { url: string; width?: number | null; height?: number | null }[];
+  artist_bio?: string | null;
+  banner_image?: string | null;
+  artist_application_status?: "NONE" | "PENDING" | "APPROVED" | "REJECTED";
 }
 
 export interface StudioRelease {
@@ -16,7 +19,14 @@ export interface StudioRelease {
   owner_id: number | null;
   media_kind: "AUDIO" | "VIDEO" | "PODCAST" | "AUDIOBOOK";
   source_kind: "LOCAL" | "EXTERNAL" | "P2P";
-  status: "DRAFT" | "PROCESSING" | "PUBLISHED" | "HIDDEN" | "REJECTED" | "ARCHIVED";
+  status:
+    | "DRAFT"
+    | "PROCESSING"
+    | "UNDER_REVIEW"
+    | "PUBLISHED"
+    | "HIDDEN"
+    | "REJECTED"
+    | "ARCHIVED";
   duration_secs: number;
   is_ad: boolean;
   images: { url: string; width?: number | null; height?: number | null }[];
@@ -47,6 +57,33 @@ export interface CatalogTrack extends StudioRelease {
   lyrics: { time_ms: number; end_ms: number | null; text: string }[];
 }
 
+export interface ArtistApplication {
+  id: number;
+  display_name: string;
+  email: string;
+  message: string | null;
+  created_at: string;
+}
+
+export interface ArtistPublicProfile {
+  id: number;
+  display_name: string;
+  artist_bio: string | null;
+  banner_image: string | null;
+  images: NonNullable<AuthUser["images"]>;
+  country: string | null;
+  releases: CatalogTrack[];
+}
+
+export interface AdminReviewTrack {
+  id: number;
+  title: string;
+  artist: string;
+  media_kind: StudioRelease["media_kind"];
+  status: StudioRelease["status"];
+  owner_id: number | null;
+}
+
 export interface CreateAlbumPayload {
   title: string;
   artist: string;
@@ -74,6 +111,8 @@ export interface UpdateProfilePayload {
   display_name: string;
   country: string;
   images?: AuthUser["images"];
+  artist_bio?: string;
+  banner_image?: string;
 }
 
 interface LoginChallenge {
@@ -232,6 +271,70 @@ export async function updateMyProfile(
     body: JSON.stringify(payload),
   });
   return (await response.json()) as AuthUser;
+}
+
+export async function applyForArtist(message: string): Promise<AuthUser> {
+  const response = await authenticatedFetch("/api/users/me/artist-application", {
+    method: "POST",
+    body: JSON.stringify({ message }),
+  });
+  return (await response.json()) as AuthUser;
+}
+
+export async function fetchPublicArtistProfile(
+  userId: string | number,
+): Promise<ArtistPublicProfile> {
+  const response = await fetch(`/api/artists/${encodeURIComponent(userId)}`);
+  if (!response.ok) {
+    throw await responseError(response, "No se pudo cargar el perfil del artista.");
+  }
+  return (await response.json()) as ArtistPublicProfile;
+}
+
+export async function fetchAdminArtistApplications(): Promise<ArtistApplication[]> {
+  const response = await authenticatedFetch("/api/admin/artist-applications");
+  return (await response.json()) as ArtistApplication[];
+}
+
+export async function moderateArtistApplication(
+  userId: number,
+  decision: "APPROVE" | "REJECT",
+): Promise<void> {
+  await authenticatedFetch(`/api/admin/artist-applications/${userId}`, {
+    method: "POST",
+    body: JSON.stringify({ decision }),
+  });
+}
+
+export async function fetchAdminReviewTracks(): Promise<AdminReviewTrack[]> {
+  const response = await authenticatedFetch("/api/admin/tracks");
+  const tracks = (await response.json()) as AdminReviewTrack[];
+  return tracks.filter((track) => track.status === "UNDER_REVIEW");
+}
+
+export async function fetchAdminReviewAlbums(): Promise<StudioAlbum[]> {
+  const albums = await fetchAlbums();
+  return albums.filter((album) => album.status === "UNDER_REVIEW");
+}
+
+export async function moderateTrack(
+  trackId: number,
+  action: "APPROVE" | "REJECT",
+): Promise<void> {
+  await authenticatedFetch(`/api/tracks/${trackId}/moderate`, {
+    method: "POST",
+    body: JSON.stringify({ action }),
+  });
+}
+
+export async function moderateAlbum(
+  albumId: number,
+  status: "PUBLISHED" | "REJECTED",
+): Promise<void> {
+  await authenticatedFetch(`/api/albums/${albumId}/moderate`, {
+    method: "POST",
+    body: JSON.stringify({ status }),
+  });
 }
 
 export async function uploadProfileImage(file: File): Promise<{

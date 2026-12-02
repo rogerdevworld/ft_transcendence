@@ -16,7 +16,7 @@ use crate::{
     error::AppError,
     features::{
         catalog::{
-            authz::{CurrentUser, ensure_creator_or_admin, ensure_owner_or_admin},
+            authz::{CurrentUser, ensure_artist_or_admin, ensure_owner_or_admin},
             dto::{ImageObject, MediaAssetDto, MediaKind, VideoChunkDto, serialize_images},
         },
         tracks::model::{self, AssetActiveModel, DEFAULT_CHUNK_SIZE, calculate_total_chunks},
@@ -250,7 +250,7 @@ pub async fn upload_media(
     current_user: CurrentUser,
     mut multipart: Multipart,
 ) -> Result<(StatusCode, Json<MediaUploadResponse>), AppError> {
-    ensure_creator_or_admin(&current_user)?;
+    ensure_artist_or_admin(&current_user)?;
 
     let mut title: Option<String> = None;
     let mut artist: Option<String> = None;
@@ -382,6 +382,7 @@ pub async fn upload_media(
         album_id: Set(album_id),
         media_kind: Set(media_kind_str.to_string()),
         source_kind: Set("LOCAL".to_string()),
+        status: Set("UNDER_REVIEW".to_string()),
         owner_id: Set(Some(current_user.id)),
         external_source: Set(None),
         external_id: Set(None),

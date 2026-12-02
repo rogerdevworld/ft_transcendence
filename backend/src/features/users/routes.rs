@@ -1,10 +1,13 @@
 use axum::{
     Router,
-    routing::{get, patch},
+    routing::{get, post},
 };
 
 use crate::{
-    features::users::handlers::{create, delete, get_by_id, get_me, list, update},
+    features::users::handlers::{
+        apply_for_artist, create, delete, get_by_id, get_me, get_public_artist_profile, list,
+        update,
+    },
     state::AppState,
 };
 
@@ -12,5 +15,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/users", get(list).post(create))
         .route("/users/me", get(get_me))
+        .route("/users/me/artist-application", post(apply_for_artist))
         .route("/users/{id}", get(get_by_id).patch(update).delete(delete))
+        .route("/artists/{id}", get(get_public_artist_profile))
 }

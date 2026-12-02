@@ -10,6 +10,7 @@ mod m20261201_000007_add_oauth_ids_to_users;
 mod m20261201_000008_add_track_metadata_columns;
 mod m20261201_000008_create_albums_table;
 mod m20261201_000009_create_playlists_tables;
+mod m20261202_000001_artist_profiles_and_applications;
 
 pub struct Migrator;
 
@@ -27,6 +28,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261201_000008_add_track_metadata_columns::Migration),
             Box::new(m20261201_000008_create_albums_table::Migration),
             Box::new(m20261201_000009_create_playlists_tables::Migration),
+            Box::new(m20261202_000001_artist_profiles_and_applications::Migration),
         ]
     }
 }

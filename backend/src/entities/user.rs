@@ -15,6 +15,10 @@ pub struct Model {
     pub subscription_plan: String,
     pub country: Option<String>,
     pub images: Option<String>,
+    pub artist_bio: Option<String>,
+    pub banner_image: Option<String>,
+    pub artist_application_status: String,
+    pub artist_application_message: Option<String>,
     pub created_at: DateTimeWithTimeZone,
     #[sea_orm(unique)]
     pub google_id: Option<String>,

@@ -84,10 +84,9 @@ pub struct EnhanceTrackResponse {
 
 #[derive(Debug, Deserialize)]
 pub struct ModerateTrackDto {
-    /// "APPROVED" | "PUBLISHED" | "UNDER_REVIEW" | "BANNED" | "DELETED"
+    /// "APPROVE" | "REJECT" | "UNDER_REVIEW" | "BAN" | "DELETE"
     pub action: String,
     pub reason: Option<String>,
-    pub admin_id: Option<i32>,
 }
 
 #[derive(Debug, Serialize)]

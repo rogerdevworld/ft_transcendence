@@ -3,7 +3,7 @@ use axum::{
     extract::{Path, State},
     http::StatusCode,
 };
-use sea_orm::{ActiveModelTrait, EntityTrait, PaginatorTrait, Set};
+use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, Set};
 
 use crate::{
     error::AppError,
@@ -18,7 +18,7 @@ use crate::{
         music_rooms::model::Entity as MusicRoom,
         tracks::model::{self, Entity as Track},
         users::{
-            dto::UserResponse,
+            dto::{ArtistApplicationResponse, ModerateArtistApplicationDto, UserResponse},
             model::{self as user_model, Entity as User},
         },
     },
@@ -44,6 +44,9 @@ fn user_to_response(u: user_model::Model) -> UserResponse {
         subscription_plan: u.subscription_plan,
         country: None,
         images: Vec::new(),
+        artist_bio: u.artist_bio,
+        banner_image: u.banner_image,
+        artist_application_status: u.artist_application_status,
         followers_total: 0,
         uri: format!("app:user:{}", u.id),
     }
@@ -130,11 +133,86 @@ pub async fn update_user(
         active.subscription_plan = Set(normalized);
     }
     if let Some(role) = payload.role {
+        active.artist_application_status = Set(if role == UserRole::Artist {
+            "APPROVED".to_string()
+        } else {
+            "REJECTED".to_string()
+        });
         active.role = Set(user_role_to_db(&role).to_string());
     }
 
     let updated = active.update(&state.db).await?;
     Ok(Json(user_to_response(updated)))
+}
+
+// GET /api/admin/artist-applications
+pub async fn list_artist_applications(
+    user: CurrentUser,
+    State(state): State<AppState>,
+) -> Result<Json<Vec<ArtistApplicationResponse>>, AppError> {
+    ensure_admin(&user)?;
+
+    let applications = User::find()
+        .filter(user_model::Column::ArtistApplicationStatus.eq("PENDING"))
+        .all(&state.db)
+        .await?
+        .into_iter()
+        .map(|application| ArtistApplicationResponse {
+            id: application.id,
+            display_name: application.display_name,
+            email: application.email,
+            message: application.artist_application_message,
+            created_at: application.created_at.to_rfc3339(),
+        })
+        .collect();
+
+    Ok(Json(applications))
+}
+
+// POST /api/admin/artist-applications/{id}
+pub async fn moderate_artist_application(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Path(id): Path<i32>,
+    Json(payload): Json<ModerateArtistApplicationDto>,
+) -> Result<Json<ArtistApplicationResponse>, AppError> {
+    ensure_admin(&user)?;
+
+    let application = User::find_by_id(id)
+        .one(&state.db)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("Usuario {} no encontrado", id)))?;
+    if application.artist_application_status != "PENDING" {
+        return Err(AppError::BadRequest(
+            "La solicitud de artista ya no está pendiente".to_string(),
+        ));
+    }
+
+    let decision = payload.decision.trim().to_ascii_uppercase();
+    let (application_status, role) = match decision.as_str() {
+        "APPROVE" | "APPROVED" => ("APPROVED", Some(UserRole::Artist)),
+        "REJECT" | "REJECTED" => ("REJECTED", None),
+        _ => {
+            return Err(AppError::BadRequest(
+                "La decisión debe ser APPROVE o REJECT".to_string(),
+            ));
+        }
+    };
+
+    let mut active: user_model::ActiveModel = application.clone().into();
+    active.artist_application_status = Set(application_status.to_string());
+    if let Some(role) = role {
+        active.role = Set(user_role_to_db(&role).to_string());
+    }
+    let updated = active.update(&state.db).await?;
+
+    Ok(Json(ArtistApplicationResponse {
+        id: updated.id,
+        display_name: updated.display_name,
+        email: updated.email,
+        message: updated.artist_application_message,
+        created_at: updated.created_at.to_rfc3339(),
+    }))
 }
 
 // DELETE /api/admin/users/{id}

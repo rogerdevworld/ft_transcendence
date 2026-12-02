@@ -3,7 +3,7 @@ use axum::{
     extract::{Path, State},
     http::StatusCode,
 };
-use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
+use sea_orm::{ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, Set};
 
 use crate::{
     entities::{
@@ -14,7 +14,9 @@ use crate::{
     error::AppError,
     features::{
         albums::dto::{AlbumResponse, CreateAlbumDto, ModerateAlbumDto, UpdateAlbumDto},
-        catalog::authz::{CurrentUser, ensure_creator_or_admin, ensure_owner_or_admin},
+        catalog::authz::{
+            CurrentUser, ensure_admin, ensure_artist_or_admin, ensure_owner_or_admin,
+        },
         catalog::dto::{
             ImageObject, MediaAssetDto, MediaKind, PublishStatus, SourceKind, UserRole,
             parse_images, serialize_images,
@@ -27,6 +29,7 @@ use crate::{
 fn status_to_db(status: &PublishStatus) -> String {
     match status {
         PublishStatus::Published => "PUBLISHED".to_string(),
+        PublishStatus::UnderReview => "UNDER_REVIEW".to_string(),
         other => format!("{other:?}").to_ascii_uppercase(),
     }
 }
@@ -34,6 +37,9 @@ fn status_to_db(status: &PublishStatus) -> String {
 pub fn parse_publish_status(raw: &str) -> PublishStatus {
     match raw.trim().to_ascii_uppercase().as_str() {
         "DRAFT" => PublishStatus::Draft,
+        "PROCESSING" => PublishStatus::Processing,
+        "UNDER_REVIEW" => PublishStatus::UnderReview,
+        "REJECTED" | "BANNED" => PublishStatus::Rejected,
         "ARCHIVED" => PublishStatus::Archived,
         "HIDDEN" => PublishStatus::Hidden,
         _ => PublishStatus::Published,
@@ -96,11 +102,20 @@ async fn map_track_with_asset(
 async fn build_album_response(
     db: &sea_orm::DatabaseConnection,
     a: albums::Model,
+    viewer: &CurrentUser,
 ) -> Result<AlbumResponse, AppError> {
-    let tracks_models = Track::find()
-        .filter(track::Column::AlbumId.eq(a.id))
-        .all(db)
-        .await?;
+    let tracks_models = if viewer.role == UserRole::Admin || a.owner_id == Some(viewer.id) {
+        Track::find()
+            .filter(track::Column::AlbumId.eq(a.id))
+            .all(db)
+            .await?
+    } else {
+        Track::find()
+            .filter(track::Column::AlbumId.eq(a.id))
+            .filter(track::Column::Status.eq("PUBLISHED"))
+            .all(db)
+            .await?
+    };
 
     let mut tracks = Vec::with_capacity(tracks_models.len());
     for t in tracks_models {
@@ -154,7 +169,7 @@ pub async fn create(
     current_user: CurrentUser,
     Json(payload): Json<CreateAlbumDto>,
 ) -> Result<(StatusCode, Json<AlbumResponse>), AppError> {
-    ensure_creator_or_admin(&current_user)?;
+    ensure_artist_or_admin(&current_user)?;
     let title = payload.title.trim().to_string();
     let artist = payload.artist.trim().to_string();
 
@@ -167,7 +182,7 @@ pub async fn create(
     let status = if current_user.role == UserRole::Admin {
         payload.status.unwrap_or(PublishStatus::Published)
     } else {
-        PublishStatus::Draft
+        PublishStatus::UnderReview
     };
     let images_json = serialize_images(&payload.images);
     let owner_id = if current_user.role == UserRole::Admin {
@@ -192,17 +207,31 @@ pub async fn create(
         set_tracks_album(&state.db, &track_ids, Some(created.id), &current_user).await?;
     }
 
-    let resp = build_album_response(&state.db, created).await?;
+    let resp = build_album_response(&state.db, created, &current_user).await?;
     Ok((StatusCode::CREATED, Json(resp)))
 }
 
 // GET /api/albums
-pub async fn list(State(state): State<AppState>) -> Result<Json<Vec<AlbumResponse>>, AppError> {
-    let albums = Album::find().all(&state.db).await?;
+pub async fn list(
+    State(state): State<AppState>,
+    current_user: CurrentUser,
+) -> Result<Json<Vec<AlbumResponse>>, AppError> {
+    let albums = if current_user.role == UserRole::Admin {
+        Album::find().all(&state.db).await?
+    } else {
+        Album::find()
+            .filter(
+                Condition::any()
+                    .add(albums::Column::Status.eq("PUBLISHED"))
+                    .add(albums::Column::OwnerId.eq(current_user.id)),
+            )
+            .all(&state.db)
+            .await?
+    };
     let mut out = Vec::with_capacity(albums.len());
 
     for a in albums {
-        out.push(build_album_response(&state.db, a).await?);
+        out.push(build_album_response(&state.db, a, &current_user).await?);
     }
 
     Ok(Json(out))
@@ -212,13 +241,19 @@ pub async fn list(State(state): State<AppState>) -> Result<Json<Vec<AlbumRespons
 pub async fn get_by_id(
     State(state): State<AppState>,
     Path(id): Path<i32>,
+    current_user: CurrentUser,
 ) -> Result<Json<AlbumResponse>, AppError> {
     let found = Album::find_by_id(id)
         .one(&state.db)
         .await?
+        .filter(|album| {
+            album.status == "PUBLISHED"
+                || album.owner_id == Some(current_user.id)
+                || current_user.role == UserRole::Admin
+        })
         .ok_or_else(|| AppError::NotFound(format!("Álbum {} no encontrado", id)))?;
 
-    let resp = build_album_response(&state.db, found).await?;
+    let resp = build_album_response(&state.db, found, &current_user).await?;
     Ok(Json(resp))
 }
 
@@ -229,6 +264,7 @@ pub async fn update(
     current_user: CurrentUser,
     Json(payload): Json<UpdateAlbumDto>,
 ) -> Result<Json<AlbumResponse>, AppError> {
+    ensure_artist_or_admin(&current_user)?;
     let found = Album::find_by_id(id)
         .one(&state.db)
         .await?
@@ -263,8 +299,13 @@ pub async fn update(
         active.artist = Set(trimmed.to_string());
     }
 
-    if let Some(status) = payload.status {
+    if current_user.role == UserRole::Admin
+        && let Some(status) = payload.status
+    {
         active.status = Set(status_to_db(&status));
+    }
+    if current_user.role != UserRole::Admin {
+        active.status = Set("UNDER_REVIEW".to_string());
     }
 
     if let Some(images) = payload.images {
@@ -293,7 +334,7 @@ pub async fn update(
         }
     }
 
-    let resp = build_album_response(&state.db, updated).await?;
+    let resp = build_album_response(&state.db, updated, &current_user).await?;
     Ok(Json(resp))
 }
 
@@ -304,11 +345,7 @@ pub async fn moderate(
     current_user: CurrentUser,
     Json(payload): Json<ModerateAlbumDto>,
 ) -> Result<Json<AlbumResponse>, AppError> {
-    if current_user.role != UserRole::Admin {
-        return Err(AppError::Forbidden(
-            "Solo un administrador puede moderar álbumes".to_string(),
-        ));
-    }
+    ensure_admin(&current_user)?;
 
     let found = Album::find_by_id(id)
         .one(&state.db)
@@ -320,7 +357,7 @@ pub async fn moderate(
     active.moderation_note = Set(payload.moderation_note);
 
     let updated = active.update(&state.db).await?;
-    let resp = build_album_response(&state.db, updated).await?;
+    let resp = build_album_response(&state.db, updated, &current_user).await?;
     Ok(Json(resp))
 }
 
@@ -330,6 +367,7 @@ pub async fn delete_album(
     Path(id): Path<i32>,
     current_user: CurrentUser,
 ) -> Result<StatusCode, AppError> {
+    ensure_artist_or_admin(&current_user)?;
     let found = Album::find_by_id(id)
         .one(&state.db)
         .await?
