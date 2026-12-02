@@ -45,6 +45,7 @@ import {
   fetchMyPlaylists,
   fetchStudioReleases,
   getCurrentUser,
+  recordTrackPlay,
   type AuthUser,
   type CatalogTrack,
   type StudioAlbum,
@@ -999,7 +1000,14 @@ function MediaApp() {
             setCurrentTime(time);
             if (selected.trackId) savePlaybackSnapshot(selected, time);
           }}
-          onPlay={() => setPlaying(true)}
+          onPlay={() => {
+            setPlaying(true);
+            if (selected.trackId) {
+              void recordTrackPlay(selected.trackId).catch((error: unknown) => {
+                console.error("No se pudo registrar la escucha:", error);
+              });
+            }
+          }}
           onEnded={() => {
             setPlaying(false);
             clearPlaybackSnapshot();

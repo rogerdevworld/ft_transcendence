@@ -5,7 +5,7 @@ use axum::{
 
 use crate::{
     features::admin::handlers::{
-        delete_room, delete_track, delete_user, get_stats, get_track, get_user,
+        create_user, delete_room, delete_track, delete_user, get_stats, get_track, get_user,
         list_artist_applications, list_rooms, list_tracks, list_users, moderate_artist_application,
         revoke_user_sessions, update_track, update_user,
     },
@@ -15,7 +15,7 @@ use crate::{
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/admin/stats", get(get_stats))
-        .route("/admin/users", get(list_users))
+        .route("/admin/users", get(list_users).post(create_user))
         .route("/admin/artist-applications", get(list_artist_applications))
         .route(
             "/admin/artist-applications/{id}",

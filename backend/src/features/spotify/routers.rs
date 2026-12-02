@@ -8,9 +8,11 @@ use crate::{
     state::AppState,
 };
 
-pub fn create_spotify_router(state: AppState) -> Router {
+pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/tracks/{external_id}", get(get_spotify_track_handler))
-        .route("/tracks/import", post(import_spotify_track_handler))
-        .with_state(state)
+        .route(
+            "/spotify/tracks/{external_id}",
+            get(get_spotify_track_handler),
+        )
+        .route("/spotify/tracks/import", post(import_spotify_track_handler))
 }

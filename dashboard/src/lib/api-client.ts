@@ -1,5 +1,7 @@
 import { clearSession, getAccessToken } from './auth-api';
 
+const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL ?? '/api').replace(/\/$/, '');
+
 export async function apiFetch(input: string, init: RequestInit = {}): Promise<Response> {
   const token = getAccessToken();
   const headers = new Headers(init.headers);
@@ -12,11 +14,12 @@ export async function apiFetch(input: string, init: RequestInit = {}): Promise<R
     headers.set('Content-Type', 'application/json');
   }
 
-  const response = await fetch(input, { ...init, headers });
+  const url = input.startsWith('/api/') ? `${API_BASE_URL}${input.slice(4)}` : input;
+  const response = await fetch(url, { ...init, headers });
 
   if (response.status === 401 && typeof window !== 'undefined') {
     clearSession();
-    window.location.href = '/dashboard/login';
+    window.location.href = '/login';
   }
 
   return response;

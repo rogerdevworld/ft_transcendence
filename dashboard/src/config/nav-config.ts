@@ -38,24 +38,24 @@ export const navGroups: NavGroup[] = [
     label: 'Overview',
     items: [
       {
-        title: 'Dashboard',
-        url: '/overview',
+        title: 'Music dashboard',
+        url: '/dashboard',
         icon: 'dashboard',
         isActive: false,
         shortcut: ['d', 'd'],
         items: []
       },
       {
-        title: 'Product',
-        url: '/product',
+        title: 'Tracks',
+        url: '/dashboard#tracks',
         icon: 'product',
         shortcut: ['p', 'p'],
         isActive: false,
         items: []
       },
       {
-        title: 'Users',
-        url: '/users',
+        title: 'Users & artists',
+        url: '/dashboard#users',
         icon: 'teams',
         shortcut: ['u', 'u'],
         isActive: false,

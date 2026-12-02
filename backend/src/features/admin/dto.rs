@@ -23,6 +23,14 @@ pub struct AdminUpdateUserDto {
     pub subscription_plan: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct AdminCreateUserDto {
+    pub email: String,
+    pub password: String,
+    pub display_name: String,
+    pub role: Option<UserRole>,
+}
+
 #[derive(Debug, Serialize)]
 pub struct AdminActionResponse {
     pub ok: bool,

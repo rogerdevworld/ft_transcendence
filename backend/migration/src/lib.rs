@@ -11,6 +11,7 @@ mod m20261201_000008_add_track_metadata_columns;
 mod m20261201_000008_create_albums_table;
 mod m20261201_000009_create_playlists_tables;
 mod m20261202_000001_artist_profiles_and_applications;
+mod m20261202_000002_activity_events;
 
 pub struct Migrator;
 
@@ -29,6 +30,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261201_000008_create_albums_table::Migration),
             Box::new(m20261201_000009_create_playlists_tables::Migration),
             Box::new(m20261202_000001_artist_profiles_and_applications::Migration),
+            Box::new(m20261202_000002_activity_events::Migration),
         ]
     }
 }

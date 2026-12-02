@@ -2,7 +2,6 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Deserialize)]
 pub struct CreateRoomDto {
-    pub owner_id: i32,
     pub title: String,
     pub visibility: Option<String>,
     pub vote_license: Option<String>,
@@ -33,11 +32,6 @@ pub struct QueuedTrack {
 #[derive(Debug, Deserialize)]
 pub struct EnqueueTrackRequest {
     pub track_id: i64,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct VoteTrackRequest {
-    pub user_id: i64,
 }
 
 #[derive(Debug, Serialize)]

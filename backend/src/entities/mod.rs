@@ -1,3 +1,4 @@
+pub mod activity_event;
 pub mod ai_rag_documents;
 pub mod albums;
 pub mod direct_message;

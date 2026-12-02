@@ -15,6 +15,7 @@ use serde::Deserialize;
 use crate::{
     entities::direct_message::{self, ActiveModel as DmActiveModel, Entity as DirectMessage},
     error::AppError,
+    features::catalog::authz::CurrentUser,
     features::dm::dto::{DirectMessageResponse, SendDmDto, WsClientEvent},
     state::AppState,
 };
@@ -40,7 +41,13 @@ pub async fn conversation(
     State(state): State<AppState>,
     Path(user_id): Path<i32>,
     Query(query): Query<HistoryQuery>,
+    current_user: CurrentUser,
 ) -> Result<Json<Vec<DirectMessageResponse>>, AppError> {
+    if user_id != current_user.id {
+        return Err(AppError::Forbidden(
+            "Solo puedes consultar tus propias conversaciones".to_string(),
+        ));
+    }
     let other_id = query.with_user_id;
 
     let messages = DirectMessage::find()
@@ -68,6 +75,7 @@ pub async fn conversation(
 pub async fn send_message(
     State(state): State<AppState>,
     Path(receiver_id): Path<i32>,
+    current_user: CurrentUser,
     Json(payload): Json<SendDmDto>,
 ) -> Result<Json<DirectMessageResponse>, AppError> {
     let body = payload.body.trim();
@@ -76,7 +84,12 @@ pub async fn send_message(
             "El mensaje no puede estar vacío".to_string(),
         ));
     }
-    if payload.sender_id == receiver_id {
+    if payload.sender_id != current_user.id {
+        return Err(AppError::Forbidden(
+            "El remitente debe coincidir con la sesión autenticada".to_string(),
+        ));
+    }
+    if current_user.id == receiver_id {
         return Err(AppError::BadRequest(
             "No puedes enviarte un mensaje directo a ti mismo".to_string(),
         ));
@@ -111,8 +124,14 @@ pub async fn ws_connect(
     State(state): State<AppState>,
     Path(user_id): Path<i32>,
     ws: WebSocketUpgrade,
-) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| handle_socket(socket, state, user_id))
+    current_user: CurrentUser,
+) -> Result<impl IntoResponse, AppError> {
+    if user_id != current_user.id {
+        return Err(AppError::Forbidden(
+            "El usuario debe coincidir con la sesión autenticada".to_string(),
+        ));
+    }
+    Ok(ws.on_upgrade(move |socket| handle_socket(socket, state, user_id)))
 }
 
 async fn handle_socket(mut socket: WebSocket, state: AppState, user_id: i32) {

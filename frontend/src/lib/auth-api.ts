@@ -257,6 +257,19 @@ async function authenticatedFetch(path: string, init: RequestInit = {}): Promise
   return response;
 }
 
+export async function recordTrackPlay(trackId: number): Promise<void> {
+  const token = getAccessToken();
+  const headers = new Headers();
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  const response = await fetch(`/api/tracks/${trackId}/plays`, {
+    method: "POST",
+    headers,
+  });
+  if (!response.ok) {
+    throw await responseError(response, "No se pudo registrar la escucha.");
+  }
+}
+
 export async function fetchMyProfile(): Promise<AuthUser> {
   const response = await authenticatedFetch("/api/users/me");
   return (await response.json()) as AuthUser;

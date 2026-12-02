@@ -26,6 +26,7 @@ export interface ApiEndpoint {
   summary: string;
   description: string;
   authRequired: boolean;
+  testable?: boolean;
   sampleBody?: Record<string, unknown>;
   sampleResponse: Record<string, unknown> | unknown[];
 }
@@ -170,7 +171,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     path: "/api/tracks",
     summary: "Crear registro de pista",
     description:
-      "Registra una nueva pista de audio o video, opcionalmente vinculada a un álbum y con letras sincronizadas.",
+      "Requiere ARTIST aprobado o ADMIN. Las pistas creadas por artistas quedan UNDER_REVIEW hasta que ADMIN las apruebe.",
     authRequired: true,
     sampleBody: {
       title: "Analog Echo",
@@ -180,7 +181,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       duration_secs: 205,
       lyrics: [{ time_ms: 0, end_ms: 2800, text: "Intro synth" }],
     },
-    sampleResponse: { id: 12, status: "PUBLISHED" },
+    sampleResponse: { id: 12, status: "UNDER_REVIEW" },
   },
   {
     id: "tracks-update",
@@ -189,7 +190,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     path: "/api/tracks/{id}",
     summary: "Editar metadatos, álbum o letras de una pista",
     description:
-      "Actualiza título, artista, album_id, media_kind, duración, portadas o letras sincronizadas.",
+      "El artista propietario o ADMIN puede editar metadatos. Los cambios de un artista vuelven a poner la pista UNDER_REVIEW.",
     authRequired: true,
     sampleBody: {
       title: "Analog Echo (Remaster)",
@@ -197,6 +198,16 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       lyrics: [{ time_ms: 1000, end_ms: 4000, text: "Updated lyric line" }],
     },
     sampleResponse: { id: 12, title: "Analog Echo (Remaster)", updated: true },
+  },
+  {
+    id: "tracks-delete",
+    module: "tracks",
+    method: "DELETE",
+    path: "/api/tracks/{id}",
+    summary: "Eliminar canción propia",
+    description: "El artista propietario o ADMIN puede eliminar la canción.",
+    authRequired: true,
+    sampleResponse: { status: 204 },
   },
   {
     id: "tracks-enhance",
@@ -259,7 +270,18 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     summary: "Streaming de audio con Range",
     description: "Entrega audio por rangos HTTP (`206 Partial Content`) para reproducción fluida.",
     authRequired: false,
+    testable: false,
     sampleResponse: { status: 206, content_type: "audio/mpeg", accept_ranges: "bytes" },
+  },
+  {
+    id: "tracks-play",
+    module: "tracks",
+    method: "POST",
+    path: "/api/tracks/{id}/plays",
+    summary: "Registrar una escucha",
+    description: "Registra una reproducción de una canción publicada asociada al usuario autenticado; alimenta las gráficas y rankings.",
+    authRequired: true,
+    sampleResponse: { status: 204 },
   },
 
   // ALBUMS
@@ -379,11 +401,11 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     method: "GET",
     path: "/api/rooms",
     summary: "Listar salas de música activas",
-    description: "Obtiene salas públicas/privadas, oyentes activos y pista actual.",
-    authRequired: false,
-    sampleResponse: {
-      rooms: [{ id: 1, name: "Late Night Dub", listeners: 14, now_playing_track_id: 4 }],
-    },
+    description: "Lista salas públicas y propias. ADMIN puede consultar todas; requiere sesión.",
+    authRequired: true,
+    sampleResponse: [
+      { id: 1, owner_id: 7, title: "Late Night Dub", visibility: "PUBLIC", vote_license: "EVERYONE" },
+    ],
   },
   {
     id: "rooms-create",
@@ -391,10 +413,41 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     method: "POST",
     path: "/api/rooms",
     summary: "Crear una sala de música",
-    description: "Inicializa el estado de la sala y su `RoomHub` para eventos en tiempo real.",
+    description: "Crea una sala que pertenece al usuario autenticado; no acepta un owner_id arbitrario.",
     authRequired: true,
-    sampleBody: { name: "Lo-Fi & Chill", is_private: false },
-    sampleResponse: { id: 2, name: "Lo-Fi & Chill", status: "active" },
+    sampleBody: { title: "Lo-Fi & Chill", visibility: "PUBLIC", vote_license: "EVERYONE" },
+    sampleResponse: { id: 2, owner_id: 7, title: "Lo-Fi & Chill", visibility: "PUBLIC", vote_license: "EVERYONE" },
+  },
+  {
+    id: "rooms-detail",
+    module: "rooms",
+    method: "GET",
+    path: "/api/rooms/{id}",
+    summary: "Consultar una sala",
+    description: "Devuelve la sala si es pública o pertenece al usuario autenticado.",
+    authRequired: true,
+    sampleResponse: { id: 2, owner_id: 7, title: "Lo-Fi & Chill", visibility: "PUBLIC", vote_license: "EVERYONE" },
+  },
+  {
+    id: "rooms-update",
+    module: "rooms",
+    method: "PATCH",
+    path: "/api/rooms/{id}",
+    summary: "Actualizar una sala",
+    description: "El propietario o ADMIN puede editar el título, visibilidad y reglas de votación.",
+    authRequired: true,
+    sampleBody: { title: "Lo-Fi Radio", visibility: "PRIVATE", vote_license: "MEMBERS_ONLY" },
+    sampleResponse: { id: 2, owner_id: 7, title: "Lo-Fi Radio", visibility: "PRIVATE", vote_license: "MEMBERS_ONLY" },
+  },
+  {
+    id: "rooms-delete",
+    module: "rooms",
+    method: "DELETE",
+    path: "/api/rooms/{id}",
+    summary: "Eliminar una sala propia",
+    description: "El propietario o ADMIN puede eliminar la sala.",
+    authRequired: true,
+    sampleResponse: { status: 204 },
   },
   {
     id: "rooms-enqueue",
@@ -405,7 +458,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     description: "Añade un `track_id` a la cola compartida y notifica por WebSocket (`track_queued`).",
     authRequired: true,
     sampleBody: { track_id: 4 },
-    sampleResponse: { queued: true, track_id: 4, votes: 0 },
+    sampleResponse: { track_id: 4, votes: 0 },
   },
   {
     id: "rooms-vote",
@@ -413,9 +466,9 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     method: "POST",
     path: "/api/rooms/{room_id}/queue/{track_id}/vote",
     summary: "Votar o quitar voto en la cola",
-    description: "Alterna el voto del usuario y reordena la cola por puntuación (`vote_updated`).",
+    description: "Alterna el voto del usuario autenticado y reordena la cola por puntuación.",
     authRequired: true,
-    sampleBody: { user_id: 1 },
+    sampleBody: {},
     sampleResponse: { track_id: 4, votes: 5, voted: true },
   },
   {
@@ -427,6 +480,17 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     description: "Promueve el tema con más votos a `now_playing` y difunde `now_playing_changed`.",
     authRequired: true,
     sampleResponse: { now_playing: { track_id: 4, is_playing: true } },
+  },
+  {
+    id: "rooms-websocket",
+    module: "rooms",
+    method: "GET",
+    path: "/api/rooms/{room_id}/ws",
+    summary: "Eventos en tiempo real de una sala",
+    description: "WebSocket de sala; envía snapshot, cambios de cola, votos y miembros. No se puede invocar desde el probador HTTP.",
+    authRequired: true,
+    testable: false,
+    sampleResponse: { event: "room_snapshot", room_id: 2, queue: [], now_playing: null },
   },
 
   // USERS
@@ -482,6 +546,16 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     },
   },
   {
+    id: "users-delete",
+    module: "users",
+    method: "DELETE",
+    path: "/api/users/{id}",
+    summary: "Eliminar cuenta propia",
+    description: "El usuario autenticado puede eliminar su propia cuenta; ADMIN también puede eliminarla.",
+    authRequired: true,
+    sampleResponse: { status: 204 },
+  },
+  {
     id: "artist-application",
     module: "artists",
     method: "POST",
@@ -522,11 +596,11 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     method: "GET",
     path: "/api/artists",
     summary: "Listar artistas",
-    description: "Catálogo de artistas verificados y creadores con sus métricas básicas.",
+    description: "Lista perfiles públicos de artistas aprobados.",
     authRequired: false,
-    sampleResponse: {
-      artists: [{ id: 7, name: "Kairo Wave", verified: true, followers: 1280 }],
-    },
+    sampleResponse: [
+      { id: 7, display_name: "Kairo Wave", artist_bio: "Productor musical.", banner_image: null, images: [], country: "ES" },
+    ],
   },
   {
     id: "artists-detail",
@@ -574,6 +648,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     description:
       "Recibe un archivo multipart `file` (JPEG, PNG o WebP, máximo 10 MB) y devuelve una URL reutilizable para avatares o portadas de pista/álbum. Requiere sesión.",
     authRequired: true,
+    testable: false,
     sampleResponse: {
       image: { url: "/api/uploads/images/avatar.webp", width: 512, height: 512 },
       size_bytes: 4096,
@@ -589,6 +664,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     description:
       "Recibe multipart con `file`, `title`, `artist`, `media_kind` opcional (AUDIO, VIDEO, PODCAST o AUDIOBOOK), `album_id` opcional e `images` como JSON de portadas. Máximo 500 MB para el medio y 10 MB por imagen. Requiere ARTIST aprobado o ADMIN. Los envíos de artistas quedan UNDER_REVIEW hasta aprobación administrativa.",
     authRequired: true,
+    testable: false,
     sampleBody: {
       file: "<archivo multipart>",
       title: "Night Bus",
@@ -655,6 +731,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     description:
       "Genera un state de un solo uso en Redis (`auth:oauth:state:google:{state}`, TTL 300s) y redirige al consentimiento de Google.",
     authRequired: false,
+    testable: false,
     sampleResponse: {
       status: 307,
       redirect_to: "https://accounts.google.com/o/oauth2/v2/auth?...",
@@ -669,6 +746,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     description:
       "Valida y consume `state` en Redis, intercambia `code` por token y perfil de Google, vincula por `google_id` o `email` (o crea usuario en `users`) y devuelve `access_token` Bearer con sesión en Redis.",
     authRequired: false,
+    testable: false,
     sampleResponse: {
       access_token: "9b1d4e3f-6f4a-4c2e-9a0b-abcdef123456",
       token_type: "Bearer",
@@ -685,6 +763,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     description:
       "Genera un state de un solo uso en Redis (`auth:oauth:state:42:{state}`, TTL 300s) y redirige a la autorización de Intra 42.",
     authRequired: false,
+    testable: false,
     sampleResponse: {
       status: 307,
       redirect_to: "https://api.intra.42.fr/oauth/authorize?...",
@@ -699,6 +778,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     description:
       "Valida y consume `state` en Redis, intercambia `code` por token y `/v2/me` de 42, vincula por `intra_id` o `email` (o crea usuario en `users`) y devuelve `access_token` Bearer con sesión en Redis.",
     authRequired: false,
+    testable: false,
     sampleResponse: {
       access_token: "4e3f6f4a-9b1d-4c2e-9a0b-654321fedcba",
       token_type: "Bearer",
@@ -712,19 +792,14 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     id: "dm-conversation",
     module: "dm",
     method: "GET",
-    path: "/api/dm/{user_id}",
+    path: "/api/dm/{user_id}?with_user_id={with_user_id}",
     summary: "Obtener historial de chat directo",
     description:
-      "Devuelve mensajes ordenados cronológicamente entre `user_id` y `with_user_id` (query).",
+      "Devuelve mensajes ordenados cronológicamente entre el usuario autenticado y `with_user_id`. `user_id` debe ser el ID de la sesión.",
     authRequired: true,
-    sampleResponse: {
-      id: 1,
-      sender_id: 1,
-      receiver_id: 2,
-      body: "Hola, ¿escuchaste el nuevo tema?",
-      read_at: null,
-      created_at: "2026-11-28T20:00:00Z",
-    },
+    sampleResponse: [
+      { id: 1, sender_id: 1, receiver_id: 2, body: "Hola, ¿escuchaste el nuevo tema?", read_at: null, created_at: "2026-11-28T20:00:00Z" },
+    ],
   },
   {
     id: "dm-send",
@@ -733,7 +808,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     path: "/api/dm/{receiver_id}",
     summary: "Enviar mensaje directo y emitir por DmHub",
     description:
-      "Persiste el mensaje directo en base de datos y lo envía en tiempo real por `DmHub` al destinatario y remitente.",
+      "Persiste el mensaje; `sender_id` debe coincidir con el usuario autenticado. También notifica a los sockets suscritos.",
     authRequired: true,
     sampleBody: { sender_id: 1, body: "Te paso el enlace de la sala" },
     sampleResponse: {
@@ -752,8 +827,9 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     path: "/api/dm/ws/{user_id}",
     summary: "WebSocket de mensajería directa en tiempo real",
     description:
-      "Abre canal WebSocket suscrito a `DmHub` para recibir mensajes/eventos y enviar `dm:send` en vivo.",
+      "Abre un WebSocket autenticado suscrito a `DmHub`. El ID de ruta debe coincidir con la sesión.",
     authRequired: true,
+    testable: false,
     sampleResponse: {
       event: "dm:send",
       receiver_id: 2,
@@ -865,11 +941,146 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     method: "GET",
     path: "/api/admin/users",
     summary: "Gestión administrativa de usuarios",
-    description: "Listado de cuentas, estados, roles y planes para moderación y soporte.",
+    description: "Solo ADMIN: listado completo de usuarios, perfiles y estado de aprobación.",
+    authRequired: true,
+    sampleResponse: [
+      { id: 1, email: "user@example.com", display_name: "Usuario", role: "LISTENER", artist_application_status: "NONE" },
+    ],
+  },
+  {
+    id: "admin-users-create",
+    module: "admins",
+    method: "POST",
+    path: "/api/admin/users",
+    summary: "Crear usuario desde administración",
+    description: "Solo ADMIN. Crea una cuenta con rol y plan FREE.",
+    authRequired: true,
+    sampleBody: { email: "artist@example.com", password: "example-password", display_name: "Nuevo artista", role: "ARTIST" },
+    sampleResponse: { id: 8, email: "artist@example.com", display_name: "Nuevo artista", role: "ARTIST", artist_application_status: "APPROVED" },
+  },
+  {
+    id: "admin-users-detail",
+    module: "admins",
+    method: "GET",
+    path: "/api/admin/users/{id}",
+    summary: "Consultar usuario de administración",
+    description: "Solo ADMIN puede consultar detalles de una cuenta.",
+    authRequired: true,
+    sampleResponse: { id: 1, email: "user@example.com", display_name: "Usuario", role: "LISTENER" },
+  },
+  {
+    id: "admin-users-update",
+    module: "admins",
+    method: "PATCH",
+    path: "/api/admin/users/{id}",
+    summary: "Editar usuario y rol",
+    description: "Solo ADMIN puede actualizar nombre, rol o plan. Asignar ARTIST marca la aprobación como aprobada.",
+    authRequired: true,
+    sampleBody: { display_name: "Artista actualizado", role: "ARTIST", subscription_plan: "FREE" },
+    sampleResponse: { id: 1, display_name: "Artista actualizado", role: "ARTIST" },
+  },
+  {
+    id: "admin-users-delete",
+    module: "admins",
+    method: "DELETE",
+    path: "/api/admin/users/{id}",
+    summary: "Eliminar usuario",
+    description: "Solo ADMIN puede eliminar una cuenta.",
+    authRequired: true,
+    sampleResponse: { status: 204 },
+  },
+  {
+    id: "admin-analytics",
+    module: "admins",
+    method: "GET",
+    path: "/api/admin/analytics",
+    summary: "Métricas de música y APIs externas",
+    description: "Solo ADMIN. Devuelve usuarios, artistas, canciones, salas, escuchas, llamadas a proveedores, series mensuales y rankings.",
     authRequired: true,
     sampleResponse: {
-      users: [{ id: 1, email: "user@example.com", role: "user", status: "active" }],
+      total_users: 120,
+      total_artists: 14,
+      total_tracks: 85,
+      total_rooms: 6,
+      total_plays: 930,
+      external_api_calls: 32,
+      monthly_activity: [{ month: "2026-12", plays: 220, external_api_calls: 8 }],
+      top_tracks: [{ track_id: 4, title: "Neon Drift", artist: "Kairo Wave", plays: 71 }],
+      top_artists: [{ artist: "Kairo Wave", plays: 71 }],
+      top_listeners: [{ user_id: 1, display_name: "Oyente demo", plays: 18 }],
+      external_api_usage: [{ provider: "SPOTIFY", action: "TRACK_IMPORT", calls: 8 }],
     },
+  },
+  {
+    id: "admin-stats",
+    module: "admins",
+    method: "GET",
+    path: "/api/admin/stats",
+    summary: "Estadísticas administrativas básicas",
+    description: "Solo ADMIN. Devuelve los totales de usuarios y canciones.",
+    authRequired: true,
+    sampleResponse: { total_users: 120, total_tracks: 85 },
+  },
+  {
+    id: "admin-tracks",
+    module: "admins",
+    method: "GET",
+    path: "/api/admin/tracks",
+    summary: "Listar todas las canciones",
+    description: "Solo ADMIN. Incluye canciones publicadas y pendientes de revisión.",
+    authRequired: true,
+    sampleResponse: [{ id: 4, title: "Neon Drift", artist: "Kairo Wave", status: "UNDER_REVIEW" }],
+  },
+  {
+    id: "admin-tracks-detail",
+    module: "admins",
+    method: "GET",
+    path: "/api/admin/tracks/{id}",
+    summary: "Consultar canción de administración",
+    description: "Solo ADMIN.",
+    authRequired: true,
+    sampleResponse: { id: 4, title: "Neon Drift", artist: "Kairo Wave", status: "PUBLISHED" },
+  },
+  {
+    id: "admin-tracks-update",
+    module: "admins",
+    method: "PATCH",
+    path: "/api/admin/tracks/{id}",
+    summary: "Editar canción",
+    description: "Solo ADMIN puede editar título, artista, duración o si es un anuncio.",
+    authRequired: true,
+    sampleBody: { title: "Neon Drift (Remaster)", artist: "Kairo Wave", duration_secs: 201 },
+    sampleResponse: { id: 4, title: "Neon Drift (Remaster)", artist: "Kairo Wave" },
+  },
+  {
+    id: "admin-tracks-delete",
+    module: "admins",
+    method: "DELETE",
+    path: "/api/admin/tracks/{id}",
+    summary: "Eliminar canción",
+    description: "Solo ADMIN puede eliminar una canción.",
+    authRequired: true,
+    sampleResponse: { status: 204 },
+  },
+  {
+    id: "admin-rooms",
+    module: "admins",
+    method: "GET",
+    path: "/api/admin/rooms",
+    summary: "Listar todas las salas",
+    description: "Solo ADMIN. Incluye salas privadas para administración.",
+    authRequired: true,
+    sampleResponse: [{ id: 2, owner_id: 1, title: "Lo-Fi", visibility: "PUBLIC", vote_license: "EVERYONE" }],
+  },
+  {
+    id: "admin-rooms-delete",
+    module: "admins",
+    method: "DELETE",
+    path: "/api/admin/rooms/{id}",
+    summary: "Eliminar cualquier sala",
+    description: "Solo ADMIN puede eliminar salas de otros usuarios.",
+    authRequired: true,
+    sampleResponse: { status: 204 },
   },
   {
     id: "admin-artist-applications",
@@ -910,6 +1121,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     description:
       "Enruta `offer`, `answer`, `ice-candidate` o `peer-announce` dentro de una sala.",
     authRequired: true,
+    testable: false,
     sampleBody: {
       type: "peer-announce",
       scope: "room",
@@ -928,6 +1140,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     description:
       "Coordina pares para intercambio directo o por enjambre (`SignalHub`).",
     authRequired: true,
+    testable: false,
     sampleBody: {
       type: "peer-announce",
       scope: "swarm",
@@ -947,8 +1160,8 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     path: "/api/spotify/tracks/{external_id}",
     summary: "Consultar pista normalizada desde Spotify",
     description:
-      "Obtiene o reutiliza el token Client Credentials cacheado en Redis y devuelve la pista de Spotify normalizada sin persistirla.",
-    authRequired: false,
+      "Solo ADMIN. Consulta Spotify, devuelve los metadatos normalizados y registra la llamada en las métricas.",
+    authRequired: true,
     sampleResponse: {
       provider: "spotify",
       external_id: "4cOdK2wGLETKBW3PvgPWqT",
@@ -966,7 +1179,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     path: "/api/spotify/tracks/import",
     summary: "Importar pista de Spotify a MariaDB y opcionalmente indexarla en RAG",
     description:
-      "Consulta la pista en Spotify usando token en Redis, hace upsert en `external_tracks` vía SeaORM y, si `index_in_rag` es `true`, genera su embedding en `ai-service` (`/embed`) y lo guarda en `ai_rag_documents`.",
+      "Solo ADMIN. Consulta Spotify, hace upsert en `external_tracks` y registra el uso. Si `index_in_rag` es `true`, crea el embedding local de IA.",
     authRequired: true,
     sampleBody: {
       external_id: "4cOdK2wGLETKBW3PvgPWqT",
@@ -989,7 +1202,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     path: "/api/ai/rag/documents",
     summary: "Ingestar documento de conocimiento con embedding",
     description:
-      "Calcula el embedding del documento con `nomic-embed-text` vía `ai-service` y lo almacena para búsquedas RAG.",
+      "Calcula el embedding del documento con `nomic-embed-text` vía `ai-service`, lo almacena para búsquedas RAG y registra el uso externo.",
     authRequired: true,
     sampleBody: {
       id: "doc-rooms-1",
@@ -1011,7 +1224,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     path: "/api/ai/rag/query",
     summary: "Consultar asistente RAG de Music Room",
     description:
-      "Vectoriza la pregunta, recupera los `top_k` documentos más similares por coseno y genera una respuesta con `qwen3.5:4b`.",
+      "Vectoriza la pregunta, recupera los `top_k` documentos más similares por coseno, genera una respuesta con `qwen3.5:4b` y registra el uso externo.",
     authRequired: false,
     sampleBody: {
       question: "¿Qué se puede hacer en las salas de Music Room?",
@@ -1033,7 +1246,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     path: "/api/ai/recommendations",
     summary: "Obtener recomendaciones musicales personalizadas",
     description:
-      "Calcula recomendaciones según preferencias musicales, historial y artistas/pistas seguidas a través de `ai-service`.",
+      "Calcula recomendaciones según preferencias musicales, historial y artistas/pistas seguidas a través de `ai-service`; registra el uso externo.",
     authRequired: false,
     sampleResponse: {
       recommendations: [
@@ -1051,6 +1264,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     description:
       "Convierte el archivo de audio a WAV mono de 16 kHz con `ffmpeg`, lo transcribe con `whisper.cpp` y traduce si se indica `translate_to`.",
     authRequired: true,
+    testable: false,
     sampleBody: {
       file: "<multipart binary audio>",
       language: "es",

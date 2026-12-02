@@ -3,6 +3,7 @@ use serde_json::Value;
 
 // Ajusta esta importación a la ruta real de tu extractor CurrentUser:
 // use crate::extractors::CurrentUser;
+use crate::features::analytics::handlers::record_activity;
 use crate::state::AppState;
 
 use super::dto::{AiRagQueryPayload, AiRecommendationPayload, ClientIngestDoc, ClientRagQuery};
@@ -26,6 +27,21 @@ pub async fn ask_assistant(
         category: payload.category.as_deref(),
     };
 
+    record_activity(
+        &state.db,
+        "EXTERNAL_API",
+        Some("AI_SERVICE"),
+        Some("RAG_QUERY"),
+        None,
+        None,
+    )
+    .await
+    .map_err(|error| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("No se pudo registrar el uso de AI_SERVICE: {error}"),
+        )
+    })?;
     let resp = state
         .http
         .post(format!("{}/rag/query", state.ai_service_url))
@@ -69,6 +85,21 @@ pub async fn index_knowledge_doc(
         ));
     }
 
+    record_activity(
+        &state.db,
+        "EXTERNAL_API",
+        Some("AI_SERVICE"),
+        Some("DOCUMENT_INGEST"),
+        None,
+        None,
+    )
+    .await
+    .map_err(|error| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("No se pudo registrar el uso de AI_SERVICE: {error}"),
+        )
+    })?;
     let resp = state
         .http
         .post(format!("{}/rag/documents", state.ai_service_url))
@@ -110,6 +141,21 @@ pub async fn get_my_recommendations(
         limit: 10,
     };
 
+    record_activity(
+        &state.db,
+        "EXTERNAL_API",
+        Some("AI_SERVICE"),
+        Some("RECOMMENDATIONS"),
+        None,
+        None,
+    )
+    .await
+    .map_err(|error| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("No se pudo registrar el uso de AI_SERVICE: {error}"),
+        )
+    })?;
     let resp = state
         .http
         .post(format!("{}/recommendations", state.ai_service_url))

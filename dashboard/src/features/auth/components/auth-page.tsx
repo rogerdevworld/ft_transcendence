@@ -21,8 +21,6 @@ import { loginWithCredentials, registerAccount, verifyTwoFactor } from '@/lib/au
 
 type AuthMode = 'login' | 'register' | 'otp';
 
-const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL ?? '/api').replace(/\/$/, '');
-
 export function AuthPage({ initialMode }: { initialMode: 'login' | 'register' }) {
   const router = useRouter();
   const [mode, setMode] = useState<AuthMode>(initialMode);
@@ -72,7 +70,7 @@ export function AuthPage({ initialMode }: { initialMode: 'login' | 'register' })
       });
 
       if (response.access_token) {
-        router.replace('/overview');
+        router.replace('/dashboard');
         router.refresh();
         return;
       }
@@ -100,7 +98,7 @@ export function AuthPage({ initialMode }: { initialMode: 'login' | 'register' })
 
     try {
       await verifyTwoFactor({ challenge_id: challengeId, code: code.trim() });
-      router.replace('/overview');
+      router.replace('/dashboard');
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Código 2FA inválido');
@@ -187,7 +185,7 @@ export function AuthPage({ initialMode }: { initialMode: 'login' | 'register' })
               <>
                 <div className='grid grid-cols-2 gap-3'>
                   <a
-                    href={`${API_BASE_URL}/auth/google`}
+                    href={`${(process.env.NEXT_PUBLIC_API_URL ?? '/api').replace(/\/$/, '')}/auth/google`}
                     className={cn(buttonVariants({ variant: 'outline', size: 'lg' }), 'h-11 gap-2')}
                   >
                     <span
@@ -199,7 +197,7 @@ export function AuthPage({ initialMode }: { initialMode: 'login' | 'register' })
                     <span>Google</span>
                   </a>
                   <a
-                    href={`${API_BASE_URL}/auth/42`}
+                    href={`${(process.env.NEXT_PUBLIC_API_URL ?? '/api').replace(/\/$/, '')}/auth/42`}
                     className={cn(buttonVariants({ variant: 'outline', size: 'lg' }), 'h-11 gap-2')}
                   >
                     <span className='flex size-5 items-center justify-center rounded-full bg-foreground text-[10px] leading-none font-bold text-background'>

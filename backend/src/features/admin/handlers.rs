@@ -9,7 +9,8 @@ use crate::{
     error::AppError,
     features::{
         admin::dto::{
-            AdminActionResponse, AdminStatsResponse, AdminUpdateTrackDto, AdminUpdateUserDto,
+            AdminActionResponse, AdminCreateUserDto, AdminStatsResponse, AdminUpdateTrackDto,
+            AdminUpdateUserDto,
         },
         catalog::{
             authz::{CurrentUser, user_role_from_db, user_role_to_db},
@@ -81,6 +82,57 @@ pub async fn list_users(
     Ok(Json(list))
 }
 
+// POST /api/admin/users
+pub async fn create_user(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Json(payload): Json<AdminCreateUserDto>,
+) -> Result<(StatusCode, Json<UserResponse>), AppError> {
+    ensure_admin(&user)?;
+
+    let email = payload.email.trim().to_lowercase();
+    let display_name = payload.display_name.trim().to_string();
+    let password = payload.password.trim().to_string();
+    if email.is_empty() || !email.contains('@') {
+        return Err(AppError::BadRequest("El email no es válido".to_string()));
+    }
+    if display_name.is_empty() || password.is_empty() {
+        return Err(AppError::BadRequest(
+            "display_name y password son obligatorios".to_string(),
+        ));
+    }
+    if User::find()
+        .filter(user_model::Column::Email.eq(&email))
+        .one(&state.db)
+        .await?
+        .is_some()
+    {
+        return Err(AppError::BadRequest(
+            "Ya existe una cuenta con ese email".to_string(),
+        ));
+    }
+
+    let role = payload.role.unwrap_or(UserRole::Listener);
+    let artist_application_status = if role == UserRole::Artist {
+        "APPROVED"
+    } else {
+        "NONE"
+    };
+    let created = user_model::ActiveModel {
+        email: Set(email),
+        password_hash: Set(Some(password)),
+        display_name: Set(display_name),
+        role: Set(user_role_to_db(&role).to_string()),
+        subscription_plan: Set("FREE".to_string()),
+        artist_application_status: Set(artist_application_status.to_string()),
+        ..Default::default()
+    }
+    .insert(&state.db)
+    .await?;
+
+    Ok((StatusCode::CREATED, Json(user_to_response(created))))
+}
+
 // GET /api/admin/users/{id}
 pub async fn get_user(
     user: CurrentUser,
@@ -133,11 +185,12 @@ pub async fn update_user(
         active.subscription_plan = Set(normalized);
     }
     if let Some(role) = payload.role {
-        active.artist_application_status = Set(if role == UserRole::Artist {
-            "APPROVED".to_string()
-        } else {
-            "REJECTED".to_string()
-        });
+        let application_status = match role {
+            UserRole::Artist => "APPROVED",
+            UserRole::Listener => "NONE",
+            UserRole::Admin | UserRole::Creator => "REJECTED",
+        };
+        active.artist_application_status = Set(application_status.to_string());
         active.role = Set(user_role_to_db(&role).to_string());
     }
 

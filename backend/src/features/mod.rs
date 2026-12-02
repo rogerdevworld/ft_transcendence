@@ -1,5 +1,6 @@
 pub mod admin;
 pub mod albums;
+pub mod analytics;
 pub mod auth;
 pub mod catalog;
 pub mod dm;

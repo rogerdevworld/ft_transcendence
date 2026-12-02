@@ -30,6 +30,7 @@ export interface RegisterResponse {
   message?: string;
 }
 
+const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL ?? '/api').replace(/\/$/, '');
 const TOKEN_KEY = 'access_token';
 const USER_KEY = 'current_user';
 
@@ -52,7 +53,7 @@ export async function loginWithCredentials(payload: {
   email: string;
   password: string;
 }): Promise<LoginChallengeResponse> {
-  const res = await fetch('/api/auth/login', {
+  const res = await fetch(`${API_BASE_URL}/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -70,7 +71,7 @@ export async function verifyTwoFactor(payload: {
   challenge_id: string;
   code: string;
 }): Promise<Verify2faResponse> {
-  const res = await fetch('/api/auth/verify-2fa', {
+  const res = await fetch(`${API_BASE_URL}/auth/verify-2fa`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -87,7 +88,7 @@ export async function verifyTwoFactor(payload: {
 }
 
 export async function registerAccount(payload: RegisterPayload): Promise<RegisterResponse> {
-  const res = await fetch('/api/users', {
+  const res = await fetch(`${API_BASE_URL}/users`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),

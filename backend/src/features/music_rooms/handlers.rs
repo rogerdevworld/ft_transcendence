@@ -8,21 +8,23 @@ use axum::{
     response::IntoResponse,
 };
 use futures_util::{SinkExt, StreamExt};
-use sea_orm::{ActiveModelTrait, EntityTrait, ModelTrait, Set};
+use sea_orm::{ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, Set};
 
 use crate::{
     error::AppError,
     features::{
+        catalog::{
+            authz::{CurrentUser, ensure_owner_or_admin},
+            dto::UserRole,
+        },
         music_rooms::{
             self, RoomWsEvent,
             dto::{
                 CreateRoomDto, EnqueueTrackRequest, NowPlaying, QueuedTrack, RoomResponse,
-                UpdateRoomDto, VoteResponse, VoteTrackRequest,
+                UpdateRoomDto, VoteResponse,
             },
             model::{self, Entity as MusicRoom, normalize_visibility, normalize_vote_license},
         },
-        users::model::Entity as User,
-        webrtc_signaling::dto::SignalMessage,
     },
     state::AppState,
 };
@@ -37,9 +39,27 @@ fn to_response(room: model::Model) -> RoomResponse {
     }
 }
 
+async fn ensure_room_access(
+    db: &sea_orm::DatabaseConnection,
+    room_id: i64,
+    user: &CurrentUser,
+) -> Result<(), AppError> {
+    let id = i32::try_from(room_id)
+        .map_err(|_| AppError::NotFound(format!("Sala {} no encontrada", room_id)))?;
+    let room = MusicRoom::find_by_id(id)
+        .one(db)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("Sala {} no encontrada", room_id)))?;
+    if room.visibility != "PUBLIC" {
+        ensure_owner_or_admin(user, Some(room.owner_id))?;
+    }
+    Ok(())
+}
+
 // POST /api/rooms
 pub async fn create(
     State(state): State<AppState>,
+    current_user: CurrentUser,
     Json(payload): Json<CreateRoomDto>,
 ) -> Result<(StatusCode, Json<RoomResponse>), AppError> {
     let title = payload.title.trim().to_string();
@@ -49,15 +69,8 @@ pub async fn create(
         ));
     }
 
-    let _owner = User::find_by_id(payload.owner_id)
-        .one(&state.db)
-        .await?
-        .ok_or_else(|| {
-            AppError::NotFound(format!("User with id {} not found", payload.owner_id))
-        })?;
-
     let new_room = model::ActiveModel {
-        owner_id: Set(payload.owner_id),
+        owner_id: Set(current_user.id),
         title: Set(title),
         visibility: Set(normalize_visibility(payload.visibility)),
         vote_license: Set(normalize_vote_license(payload.vote_license)),
@@ -69,8 +82,22 @@ pub async fn create(
 }
 
 // GET /api/rooms
-pub async fn list(State(state): State<AppState>) -> Result<Json<Vec<RoomResponse>>, AppError> {
-    let rooms = MusicRoom::find().all(&state.db).await?;
+pub async fn list(
+    State(state): State<AppState>,
+    current_user: CurrentUser,
+) -> Result<Json<Vec<RoomResponse>>, AppError> {
+    let rooms = if current_user.role == UserRole::Admin {
+        MusicRoom::find().all(&state.db).await?
+    } else {
+        MusicRoom::find()
+            .filter(
+                Condition::any()
+                    .add(model::Column::Visibility.eq("PUBLIC"))
+                    .add(model::Column::OwnerId.eq(current_user.id)),
+            )
+            .all(&state.db)
+            .await?
+    };
     Ok(Json(rooms.into_iter().map(to_response).collect()))
 }
 
@@ -78,11 +105,15 @@ pub async fn list(State(state): State<AppState>) -> Result<Json<Vec<RoomResponse
 pub async fn get_by_id(
     State(state): State<AppState>,
     Path(id): Path<i32>,
+    current_user: CurrentUser,
 ) -> Result<Json<RoomResponse>, AppError> {
     let found = MusicRoom::find_by_id(id)
         .one(&state.db)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("Sala {} no encontrada", id)))?;
+    if found.visibility != "PUBLIC" {
+        ensure_owner_or_admin(&current_user, Some(found.owner_id))?;
+    }
 
     Ok(Json(to_response(found)))
 }
@@ -91,12 +122,14 @@ pub async fn get_by_id(
 pub async fn update(
     State(state): State<AppState>,
     Path(id): Path<i32>,
+    current_user: CurrentUser,
     Json(payload): Json<UpdateRoomDto>,
 ) -> Result<Json<RoomResponse>, AppError> {
     let existing = MusicRoom::find_by_id(id)
         .one(&state.db)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("Sala {} no encontrada", id)))?;
+    ensure_owner_or_admin(&current_user, Some(existing.owner_id))?;
 
     let mut active: model::ActiveModel = existing.into();
 
@@ -126,7 +159,13 @@ pub async fn update(
 pub async fn delete(
     State(state): State<AppState>,
     Path(id): Path<i32>,
+    current_user: CurrentUser,
 ) -> Result<StatusCode, AppError> {
+    let existing = MusicRoom::find_by_id(id)
+        .one(&state.db)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("Sala {} no encontrada", id)))?;
+    ensure_owner_or_admin(&current_user, Some(existing.owner_id))?;
     let res = MusicRoom::delete_by_id(id).exec(&state.db).await?;
     if res.rows_affected == 0 {
         return Err(AppError::NotFound(format!("Sala {} no encontrada", id)));
@@ -138,12 +177,14 @@ pub async fn delete(
 pub async fn enqueue_track_handler(
     Path(room_id): Path<i64>,
     State(mut state): State<AppState>,
+    current_user: CurrentUser,
     Json(body): Json<EnqueueTrackRequest>,
-) -> Result<(StatusCode, Json<QueuedTrack>), (StatusCode, String)> {
+) -> Result<(StatusCode, Json<QueuedTrack>), AppError> {
+    ensure_room_access(&state.db, room_id, &current_user).await?;
     let (was_added, votes) =
         music_rooms::enqueue_track_in_redis(&mut state.redis, room_id, body.track_id)
             .await
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+            .map_err(|error| AppError::Internal(error.to_string()))?;
 
     if was_added {
         state.ws_hub.publish(
@@ -176,19 +217,24 @@ pub async fn enqueue_track_handler(
 pub async fn vote_track_handler(
     Path((room_id, track_id)): Path<(i64, i64)>,
     State(mut state): State<AppState>,
-    Json(body): Json<VoteTrackRequest>,
-) -> Result<Json<VoteResponse>, (StatusCode, String)> {
-    let (voted, votes) =
-        music_rooms::toggle_vote_in_redis(&mut state.redis, room_id, track_id, body.user_id)
-            .await
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    current_user: CurrentUser,
+) -> Result<Json<VoteResponse>, AppError> {
+    ensure_room_access(&state.db, room_id, &current_user).await?;
+    let (voted, votes) = music_rooms::toggle_vote_in_redis(
+        &mut state.redis,
+        room_id,
+        track_id,
+        current_user.id as i64,
+    )
+    .await
+    .map_err(|error| AppError::Internal(error.to_string()))?;
 
     state.ws_hub.publish(
         room_id,
         RoomWsEvent::VoteUpdated {
             room_id,
             track_id,
-            user_id: body.user_id,
+            user_id: current_user.id as i64,
             voted,
             votes,
         },
@@ -206,8 +252,10 @@ pub async fn room_ws_handler(
     Path(room_id): Path<i64>,
     State(state): State<AppState>,
     ws: WebSocketUpgrade,
-) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| handle_socket(socket, room_id, state))
+    current_user: CurrentUser,
+) -> Result<impl IntoResponse, AppError> {
+    ensure_room_access(&state.db, room_id, &current_user).await?;
+    Ok(ws.on_upgrade(move |socket| handle_socket(socket, room_id, state)))
 }
 
 async fn handle_socket(socket: WebSocket, room_id: i64, mut state: AppState) {
@@ -271,14 +319,22 @@ async fn handle_socket(socket: WebSocket, room_id: i64, mut state: AppState) {
 pub async fn next_track_handler(
     Path(room_id): Path<i64>,
     State(mut state): State<AppState>,
-) -> Result<Json<Option<NowPlaying>>, (StatusCode, String)> {
+    current_user: CurrentUser,
+) -> Result<Json<Option<NowPlaying>>, AppError> {
+    let room_id_i32 = i32::try_from(room_id)
+        .map_err(|_| AppError::NotFound(format!("Sala {} no encontrada", room_id)))?;
+    let room = MusicRoom::find_by_id(room_id_i32)
+        .one(&state.db)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("Sala {} no encontrada", room_id)))?;
+    ensure_owner_or_admin(&current_user, Some(room.owner_id))?;
     let now_playing = music_rooms::advance_to_top_voted_track(&mut state.redis, room_id)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        .map_err(|error| AppError::Internal(error.to_string()))?;
 
     let queue = music_rooms::get_queue(&mut state.redis, room_id)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        .map_err(|error| AppError::Internal(error.to_string()))?;
 
     state.ws_hub.publish(
         room_id,

@@ -11,8 +11,23 @@ use crate::{
         dto::{ImportSpotifyTrackRequest, ImportSpotifyTrackResponse, NormalizedSpotifyTrack},
         repository::{upsert_rag_document, upsert_spotify_track},
     },
+    features::{
+        analytics::handlers::record_activity,
+        catalog::{authz::CurrentUser, dto::UserRole},
+    },
     state::AppState,
 };
+
+fn require_admin(user: &CurrentUser) -> Result<(), (StatusCode, String)> {
+    if user.role == UserRole::Admin {
+        Ok(())
+    } else {
+        Err((
+            StatusCode::FORBIDDEN,
+            "Se requiere rol ADMIN para usar la integración externa".to_string(),
+        ))
+    }
+}
 
 #[derive(Serialize)]
 struct AiEmbedPayload {
@@ -27,7 +42,9 @@ struct AiEmbedResponse {
 pub async fn get_spotify_track_handler(
     State(state): State<AppState>,
     Path(external_id): Path<String>,
+    current_user: CurrentUser,
 ) -> Result<Json<NormalizedSpotifyTrack>, (StatusCode, String)> {
+    require_admin(&current_user)?;
     let http = reqwest::Client::new();
     let mut redis_conn = state.redis.clone();
     let token = get_spotify_token(
@@ -38,14 +55,31 @@ pub async fn get_spotify_track_handler(
     )
     .await?;
 
+    record_activity(
+        &state.db,
+        "EXTERNAL_API",
+        Some("SPOTIFY"),
+        Some("TRACK_LOOKUP"),
+        Some(current_user.id),
+        None,
+    )
+    .await
+    .map_err(|error| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("No se pudo registrar el uso de Spotify: {error}"),
+        )
+    })?;
     let track = fetch_spotify_track(&http, &token, &external_id).await?;
     Ok(Json(track))
 }
 
 pub async fn import_spotify_track_handler(
     State(state): State<AppState>,
+    current_user: CurrentUser,
     Json(payload): Json<ImportSpotifyTrackRequest>,
 ) -> Result<(StatusCode, Json<ImportSpotifyTrackResponse>), (StatusCode, String)> {
+    require_admin(&current_user)?;
     let http = reqwest::Client::new();
     let mut redis_conn = state.redis.clone();
     let token = get_spotify_token(
@@ -56,6 +90,21 @@ pub async fn import_spotify_track_handler(
     )
     .await?;
 
+    record_activity(
+        &state.db,
+        "EXTERNAL_API",
+        Some("SPOTIFY"),
+        Some("TRACK_IMPORT"),
+        Some(current_user.id),
+        None,
+    )
+    .await
+    .map_err(|error| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("No se pudo registrar el uso de Spotify: {error}"),
+        )
+    })?;
     let track = fetch_spotify_track(&http, &token, &payload.external_id).await?;
     let id = upsert_spotify_track(&state.db, &track, payload.album_id).await?;
 

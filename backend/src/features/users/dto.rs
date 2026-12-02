@@ -48,6 +48,16 @@ pub struct ArtistPublicProfileResponse {
 }
 
 #[derive(Debug, Serialize)]
+pub struct ArtistListItemResponse {
+    pub id: i32,
+    pub display_name: String,
+    pub artist_bio: Option<String>,
+    pub banner_image: Option<String>,
+    pub images: Vec<ImageObject>,
+    pub country: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
 pub struct UserResponse {
     pub id: i32,
     pub email: String,

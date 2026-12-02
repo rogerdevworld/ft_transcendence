@@ -24,6 +24,9 @@ pub struct CurrentUser {
     pub role: UserRole,
 }
 
+#[derive(Debug, Clone)]
+pub struct OptionalCurrentUser(pub Option<CurrentUser>);
+
 pub fn session_redis_key(token: &str) -> String {
     format!("auth:session:{}", token)
 }
@@ -83,6 +86,23 @@ impl FromRequestParts<AppState> for CurrentUser {
             id: user.id,
             role: user_role_from_db(&user.role),
         })
+    }
+}
+
+impl FromRequestParts<AppState> for OptionalCurrentUser {
+    type Rejection = AppError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        if !parts.headers.contains_key(header::AUTHORIZATION) {
+            return Ok(Self(None));
+        }
+        CurrentUser::from_request_parts(parts, state)
+            .await
+            .map(Some)
+            .map(Self)
     }
 }
 

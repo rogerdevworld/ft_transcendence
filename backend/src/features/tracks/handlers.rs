@@ -11,8 +11,10 @@ use crate::{
     entities::albums::Entity as Album,
     error::AppError,
     features::{
+        analytics::handlers::record_activity,
         catalog::authz::{
-            CurrentUser, ensure_admin, ensure_artist_or_admin, ensure_owner_or_admin,
+            CurrentUser, OptionalCurrentUser, ensure_admin, ensure_artist_or_admin,
+            ensure_owner_or_admin,
         },
         catalog::dto::{
             MediaAssetDto, MediaKind, PublishStatus, SourceKind, parse_images, serialize_images,
@@ -201,7 +203,7 @@ pub async fn create(
         status: Set(status_to_db(&publish_status)),
         owner_id: Set(
             if current_user.role == crate::features::catalog::dto::UserRole::Admin {
-                payload.owner_id
+                payload.owner_id.or(Some(current_user.id))
             } else {
                 Some(current_user.id)
             },
@@ -629,6 +631,33 @@ pub async fn moderate(
         reason: payload.reason,
         admin_id: Some(current_user.id),
     }))
+}
+
+// POST /api/tracks/{id}/plays
+pub async fn record_play(
+    State(state): State<AppState>,
+    Path(id): Path<i32>,
+    current_user: OptionalCurrentUser,
+) -> Result<StatusCode, AppError> {
+    let published = Track::find_by_id(id)
+        .one(&state.db)
+        .await?
+        .is_some_and(|track| track.status == "PUBLISHED");
+    if !published {
+        return Err(AppError::NotFound(format!("Pista {} no encontrada", id)));
+    }
+
+    record_activity(
+        &state.db,
+        "PLAY",
+        None,
+        Some("LISTEN"),
+        current_user.0.map(|user| user.id),
+        Some(id),
+    )
+    .await?;
+
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
 import { API_ENDPOINTS, AUTH_FLOW_DOC } from '@/features/api-docs/api-docs.data';
 import type { ApiEndpoint, HttpMethod } from '@/features/api-docs/api-docs.data';
@@ -16,6 +16,8 @@ import {
 } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Icons } from '@/components/icons';
+import { Textarea } from '@/components/ui/textarea';
+import { apiFetch } from '@/lib/api-client';
 
 const methodStyles: Record<HttpMethod, string> = {
   GET: 'border-sky-500/30 bg-sky-500/10 text-sky-600 dark:text-sky-400',
@@ -46,6 +48,16 @@ function JsonBlock({
 
 function EndpointCard({ endpoint }: { endpoint: ApiEndpoint }) {
   const [expanded, setExpanded] = useState(false);
+  const [testerOpen, setTesterOpen] = useState(false);
+  const pathParams = Array.from(endpoint.path.matchAll(/\{([^}]+)\}/g), (match) => match[1]);
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [requestBody, setRequestBody] = useState(
+    JSON.stringify(endpoint.sampleBody ?? {}, null, 2)
+  );
+  const [responseBody, setResponseBody] = useState<Record<string, unknown> | unknown[] | null>(
+    null
+  );
+  const [running, setRunning] = useState(false);
 
   async function copyPath() {
     try {
@@ -54,6 +66,61 @@ function EndpointCard({ endpoint }: { endpoint: ApiEndpoint }) {
     } catch (error) {
       console.error('Unable to copy API path:', error);
       toast.error('No se pudo copiar la ruta');
+    }
+  }
+
+  async function runEndpoint(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const missingParam = pathParams.find((param) => !values[param]?.trim());
+    if (missingParam) {
+      toast.error(`Completa el parámetro ${missingParam}`);
+      return;
+    }
+
+    const path = endpoint.path.replace(/\{([^}]+)\}/g, (_, param: string) =>
+      encodeURIComponent(values[param].trim())
+    );
+    let body: string | undefined;
+    if (!['GET', 'DELETE'].includes(endpoint.method)) {
+      try {
+        JSON.parse(requestBody);
+        body = requestBody;
+      } catch {
+        toast.error('El body debe ser JSON válido');
+        return;
+      }
+    }
+
+    setRunning(true);
+    setResponseBody(null);
+    try {
+      const response = await apiFetch(path, { method: endpoint.method, body });
+      const raw = await response.text();
+      let payload: Record<string, unknown> | unknown[];
+      if (!raw) {
+        payload = { status: response.status, message: 'Solicitud completada sin contenido.' };
+      } else {
+        try {
+          const parsed: unknown = JSON.parse(raw);
+          payload =
+            typeof parsed === 'object' && parsed !== null
+              ? (parsed as Record<string, unknown> | unknown[])
+              : { result: parsed };
+        } catch {
+          payload = { status: response.status, result: raw };
+        }
+      }
+      setResponseBody(payload);
+      if (!response.ok) {
+        toast.error(`La API respondió ${response.status}`);
+      } else {
+        toast.success(`Solicitud completada (${response.status})`);
+      }
+    } catch (error) {
+      console.error('API request failed:', error);
+      toast.error(error instanceof Error ? error.message : 'No se pudo completar la solicitud');
+    } finally {
+      setRunning(false);
     }
   }
 
@@ -94,15 +161,60 @@ function EndpointCard({ endpoint }: { endpoint: ApiEndpoint }) {
                 className={`transition-transform ${expanded ? 'rotate-180' : ''}`}
               />
             </Button>
+            {endpoint.testable !== false && (
+              <Button
+                type='button'
+                variant='outline'
+                size='sm'
+                aria-expanded={testerOpen}
+                onClick={() => setTesterOpen((open) => !open)}
+              >
+                {testerOpen ? 'Cerrar prueba' : 'Probar'}
+              </Button>
+            )}
           </div>
         </div>
       </CardHeader>
-      {expanded && (
+      {(expanded || testerOpen) && (
         <CardContent className='grid gap-5 border-t pt-4 md:grid-cols-2'>
-          {endpoint.sampleBody && <JsonBlock title='Request body' value={endpoint.sampleBody} />}
-          <div className={endpoint.sampleBody ? '' : 'md:col-span-2'}>
-            <JsonBlock title='Respuesta de ejemplo' value={endpoint.sampleResponse} />
-          </div>
+          {expanded && (
+            <>
+              {endpoint.sampleBody && <JsonBlock title='Request body' value={endpoint.sampleBody} />}
+              <div className={endpoint.sampleBody ? '' : 'md:col-span-2'}>
+                <JsonBlock title='Respuesta de ejemplo' value={endpoint.sampleResponse} />
+              </div>
+            </>
+          )}
+          {testerOpen && (
+            <form onSubmit={runEndpoint} className='grid gap-3 border-t pt-4 md:col-span-2'>
+              <h3 className='text-sm font-semibold'>Probar endpoint</h3>
+              {pathParams.map((param) => (
+                <label key={param} className='grid gap-1 text-sm'>
+                  {param}
+                  <Input
+                    value={values[param] ?? ''}
+                    onChange={(event) =>
+                      setValues((current) => ({ ...current, [param]: event.target.value }))
+                    }
+                    placeholder={`Valor para ${param}`}
+                  />
+                </label>
+              ))}
+              {!['GET', 'DELETE'].includes(endpoint.method) && (
+                <Textarea
+                  value={requestBody}
+                  onChange={(event) => setRequestBody(event.target.value)}
+                  rows={8}
+                  aria-label='Request body JSON'
+                  className='font-mono text-xs'
+                />
+              )}
+              <Button type='submit' disabled={running} className='w-fit'>
+                {running ? 'Enviando…' : `${endpoint.method} ${endpoint.path}`}
+              </Button>
+              {responseBody && <JsonBlock title='Respuesta recibida' value={responseBody} />}
+            </form>
+          )}
         </CardContent>
       )}
     </Card>
@@ -133,7 +245,7 @@ export default function ApiDocumentationPage() {
   return (
     <PageContainer
       pageTitle='API'
-      pageDescription='Referencia de los endpoints disponibles en el backend.'
+      pageDescription='Referencia y probador interactivo. Las solicitudes usan el servidor configurado y el token Bearer de tu sesión.'
     >
       <div className='flex min-w-0 flex-col gap-6'>
         <div className='grid gap-3 sm:grid-cols-3'>

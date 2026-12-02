@@ -1,10 +1,9 @@
-import ChatViewPage from '@/features/chat/components/chat-view-page';
+import AdminChatPage from '@/features/music-admin/admin-chat-page';
 
 export const metadata = {
   title: 'Dashboard: Chat'
 };
 
-export default async function Page() {
-
-  return <ChatViewPage />;
+export default function Page() {
+  return <AdminChatPage />;
 }

@@ -3,7 +3,7 @@ use axum::{
     extract::{Path, State},
     http::StatusCode,
 };
-use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
+use sea_orm::{ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, Set};
 
 use crate::{
     entities::track_asset::{Column as TrackAssetColumn, Entity as TrackAsset},
@@ -14,8 +14,8 @@ use crate::{
         tracks::{handlers::to_response as track_to_response, model::Entity as Track},
         users::{
             dto::{
-                ArtistApplicationDto, ArtistPublicProfileResponse, CreateUserDto, UpdateUserDto,
-                UserResponse,
+                ArtistApplicationDto, ArtistListItemResponse, ArtistPublicProfileResponse,
+                CreateUserDto, UpdateUserDto, UserResponse,
             },
             model::{self, Entity as User},
         },
@@ -278,6 +278,32 @@ pub async fn apply_for_artist(
     Ok(Json(to_response(active.update(&state.db).await?)))
 }
 
+// GET /api/artists
+pub async fn list_public_artists(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<ArtistListItemResponse>>, AppError> {
+    let artists = User::find()
+        .filter(
+            Condition::any()
+                .add(model::Column::Role.eq("artist"))
+                .add(model::Column::Role.eq("ARTIST")),
+        )
+        .filter(model::Column::ArtistApplicationStatus.eq("APPROVED"))
+        .all(&state.db)
+        .await?
+        .into_iter()
+        .map(|artist| ArtistListItemResponse {
+            id: artist.id,
+            display_name: artist.display_name,
+            artist_bio: artist.artist_bio,
+            banner_image: artist.banner_image,
+            images: parse_images(&artist.images),
+            country: artist.country,
+        })
+        .collect();
+    Ok(Json(artists))
+}
+
 // GET /api/artists/{id}
 pub async fn get_public_artist_profile(
     State(state): State<AppState>,
@@ -321,7 +347,9 @@ pub async fn get_public_artist_profile(
 pub async fn delete(
     State(state): State<AppState>,
     Path(id): Path<i32>,
+    current_user: CurrentUser,
 ) -> Result<StatusCode, AppError> {
+    ensure_owner_or_admin(&current_user, Some(id))?;
     let res = User::delete_by_id(id).exec(&state.db).await?;
     if res.rows_affected == 0 {
         return Err(AppError::NotFound(format!("Usuario {} no encontrado", id)));

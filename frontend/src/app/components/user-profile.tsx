@@ -242,6 +242,15 @@ export function UserProfile({
           aria-label="Navegación de cuenta"
           className="flex gap-2 overflow-x-auto border-b border-white/15 pb-2 lg:flex-col lg:overflow-visible lg:border-b-0 lg:border-r lg:pb-0 lg:pr-5"
         >
+          {isAdmin && (
+            <a
+              href="/dashboard"
+              className="flex shrink-0 items-center gap-3 rounded-lg bg-red-500 px-3 py-2.5 text-left text-sm font-medium text-white transition hover:bg-red-400 lg:mb-2"
+            >
+              <Settings2 size={17} />
+              Dashboard musical
+            </a>
+          )}
           {sections.map(({ id, label, icon: Icon }) => (
             <button
               key={id}
