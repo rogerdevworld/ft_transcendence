@@ -51,6 +51,38 @@ pub fn artist_slug(display_name: &str, artist_id: i32) -> String {
     }
 }
 
+pub fn is_valid_public_slug(slug: &str) -> bool {
+    (3..=40).contains(&slug.len())
+        && slug.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        && slug.as_bytes()[0] != b'-'
+        && slug.as_bytes()[slug.len() - 1] != b'-'
+        && !matches!(slug, "account" | "admin" | "ai-chat" | "api" | "artists" | "assets" | "auth" | "chat" | "dashboard" | "discover" | "home" | "library" | "login" | "music" | "notifications" | "profile" | "register" | "settings" | "static" | "users")
+}
+
+fn effective_artist_slug(artist: &user::Model) -> String {
+    artist.public_slug.clone().unwrap_or_else(|| artist_slug(&artist.display_name, artist.id))
+}
+
+pub fn artist_slug_for(artist: &user::Model) -> Option<String> {
+    approved_artist(artist).then(|| effective_artist_slug(artist))
+}
+
+pub async fn is_public_slug_available(
+    db: &DatabaseConnection,
+    slug: &str,
+    except_user_id: Option<i32>,
+) -> Result<bool, AppError> {
+    if !is_valid_public_slug(slug) {
+        return Ok(false);
+    }
+    let users = User::find().all(db).await?;
+    Ok(!users.into_iter().any(|user| {
+        Some(user.id) != except_user_id
+            && (user.public_slug.as_deref().is_some_and(|candidate| candidate.eq_ignore_ascii_case(slug))
+                || (approved_artist(&user) && effective_artist_slug(&user).eq_ignore_ascii_case(slug)))
+    }))
+}
+
 async fn follower_counts(
     db: &DatabaseConnection,
     artist_ids: &[i32],
@@ -70,9 +102,10 @@ async fn follower_counts(
 }
 
 fn to_list_item(artist: user::Model, followers_total: u64) -> ArtistListItemResponse {
+    let is_verified = approved_artist(&artist);
     ArtistListItemResponse {
         id: artist.id,
-        slug: artist_slug(&artist.display_name, artist.id),
+        slug: effective_artist_slug(&artist),
         display_name: artist.display_name,
         artist_bio: artist.artist_bio,
         banner_image: artist.banner_image,
@@ -80,7 +113,8 @@ fn to_list_item(artist: user::Model, followers_total: u64) -> ArtistListItemResp
         country: artist.country,
         creator_type: artist.creator_type,
         followers_total,
-        is_verified: true,
+        is_verified,
+        allow_direct_messages: artist.allow_direct_messages,
     }
 }
 
@@ -163,7 +197,7 @@ async fn profile(
         .await?;
     Ok(ArtistPublicProfileResponse {
         id: artist.id,
-        slug: artist_slug(&artist.display_name, artist.id),
+        slug: effective_artist_slug(&artist),
         display_name: artist.display_name,
         artist_bio: artist.artist_bio,
         banner_image: artist.banner_image,
@@ -172,6 +206,7 @@ async fn profile(
         creator_type: artist.creator_type,
         followers_total,
         is_verified: true,
+        allow_direct_messages: artist.allow_direct_messages,
         releases,
     })
 }
@@ -187,6 +222,14 @@ pub async fn get_by_slug(
     db: &DatabaseConnection,
     slug: &str,
 ) -> Result<ArtistPublicProfileResponse, AppError> {
+    if let Some(artist) = User::find()
+        .filter(user::Column::PublicSlug.eq(slug))
+        .one(db)
+        .await?
+        .filter(approved_artist)
+    {
+        return profile(db, artist).await;
+    }
     let (_, id) = slug
         .rsplit_once('-')
         .ok_or_else(|| AppError::NotFound("Perfil de artista no encontrado".to_string()))?;
@@ -202,7 +245,7 @@ pub async fn get_by_slug(
     Ok(profile)
 }
 
-async fn ensure_followable_artist(
+async fn ensure_followable_profile(
     db: &DatabaseConnection,
     follower_id: i32,
     artist_id: i32,
@@ -212,7 +255,10 @@ async fn ensure_followable_artist(
             "No puedes seguir tu propio perfil".to_string(),
         ));
     }
-    public_artist_by_id(db, artist_id).await?;
+    User::find_by_id(artist_id)
+        .one(db)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Perfil no encontrado".to_string()))?;
     Ok(())
 }
 
@@ -221,7 +267,7 @@ pub async fn follow(
     follower_id: i32,
     artist_id: i32,
 ) -> Result<(), AppError> {
-    ensure_followable_artist(db, follower_id, artist_id).await?;
+    ensure_followable_profile(db, follower_id, artist_id).await?;
     let existing = ArtistFollow::find()
         .filter(artist_follow::Column::FollowerId.eq(follower_id))
         .filter(artist_follow::Column::ArtistId.eq(artist_id))
@@ -244,7 +290,7 @@ pub async fn unfollow(
     follower_id: i32,
     artist_id: i32,
 ) -> Result<(), AppError> {
-    ensure_followable_artist(db, follower_id, artist_id).await?;
+    ensure_followable_profile(db, follower_id, artist_id).await?;
     ArtistFollow::delete_many()
         .filter(artist_follow::Column::FollowerId.eq(follower_id))
         .filter(artist_follow::Column::ArtistId.eq(artist_id))
@@ -271,8 +317,6 @@ pub async fn list_following(
         .collect::<Vec<_>>();
     let artists = User::find()
         .filter(user::Column::Id.is_in(artist_ids))
-        .filter(user::Column::Role.eq("ARTIST"))
-        .filter(user::Column::ArtistApplicationStatus.eq("APPROVED"))
         .all(db)
         .await?;
     let mut artists_by_id = artists

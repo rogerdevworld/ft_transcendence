@@ -15,6 +15,11 @@ mod m20261202_000002_activity_events;
 mod m20261202_000003_support_tickets;
 mod m20261202_000004_notifications_and_creator_events;
 mod m20261202_000005_artist_follows;
+mod m20261202_000006_direct_messages;
+mod m20261202_000007_artist_direct_messages;
+mod m20261202_000008_artist_public_slug;
+mod m20261202_000009_ppv_and_live_streams;
+mod m20261202_000010_track_engagement;
 
 pub struct Migrator;
 
@@ -37,6 +42,11 @@ impl MigratorTrait for Migrator {
             Box::new(m20261202_000003_support_tickets::Migration),
             Box::new(m20261202_000004_notifications_and_creator_events::Migration),
             Box::new(m20261202_000005_artist_follows::Migration),
+            Box::new(m20261202_000006_direct_messages::Migration),
+            Box::new(m20261202_000007_artist_direct_messages::Migration),
+            Box::new(m20261202_000008_artist_public_slug::Migration),
+            Box::new(m20261202_000009_ppv_and_live_streams::Migration),
+            Box::new(m20261202_000010_track_engagement::Migration),
         ]
     }
 }

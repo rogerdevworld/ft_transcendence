@@ -39,6 +39,26 @@ pub async fn get_by_slug(
     Ok(Json(service::get_by_slug(&state.db, &slug).await?))
 }
 
+#[derive(serde::Serialize)]
+pub struct SlugAvailabilityResponse {
+    pub available: bool,
+}
+
+#[derive(serde::Deserialize)]
+pub struct SlugAvailabilityQuery {
+    pub slug: String,
+}
+
+pub async fn check_slug_availability(
+    State(state): State<AppState>,
+    Query(query): Query<SlugAvailabilityQuery>,
+    current_user: CurrentUser,
+) -> Result<Json<SlugAvailabilityResponse>, AppError> {
+    let slug = query.slug.trim().to_ascii_lowercase();
+    let available = service::is_public_slug_available(&state.db, &slug, Some(current_user.id)).await?;
+    Ok(Json(SlugAvailabilityResponse { available }))
+}
+
 pub async fn follow(
     State(state): State<AppState>,
     Path(artist_id): Path<i32>,

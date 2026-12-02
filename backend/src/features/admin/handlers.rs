@@ -37,6 +37,8 @@ fn ensure_admin(user: &CurrentUser) -> Result<(), AppError> {
 
 fn user_to_response(u: user_model::Model) -> UserResponse {
     let role = user_role_from_db(&u.role);
+    let public_slug = u.public_slug.clone();
+    let artist_slug = crate::features::artists::service::artist_slug_for(&u);
     UserResponse {
         id: u.id,
         email: u.email,
@@ -49,6 +51,9 @@ fn user_to_response(u: user_model::Model) -> UserResponse {
         banner_image: u.banner_image,
         artist_application_status: u.artist_application_status,
         creator_type: u.creator_type,
+        allow_direct_messages: u.allow_direct_messages,
+        public_slug,
+        artist_slug,
         followers_total: 0,
         uri: format!("app:user:{}", u.id),
     }
@@ -373,6 +378,8 @@ pub async fn update_track(
         .await?
         .ok_or_else(|| AppError::NotFound(format!("Pista {} no encontrada", id)))?;
 
+    let current_is_ppv = track.is_ppv;
+    let current_price_cents = track.price_cents;
     let mut active: model::ActiveModel = track.into();
 
     if let Some(title) = payload.title {
@@ -401,6 +408,16 @@ pub async fn update_track(
 
     if let Some(is_ad) = payload.is_ad {
         active.is_ad = Set(is_ad);
+    }
+    if payload.is_ppv.is_some() || payload.price_cents.is_some() {
+        let is_ppv = payload.is_ppv.unwrap_or(current_is_ppv);
+        let price_cents = if is_ppv {
+            payload.price_cents.or(current_price_cents)
+        } else {
+            None
+        };
+        active.is_ppv = Set(is_ppv);
+        active.price_cents = Set(crate::features::tracks::handlers::validate_ppv_price(is_ppv, price_cents)?);
     }
 
     let updated = active.update(&state.db).await?;

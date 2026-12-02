@@ -37,7 +37,7 @@ async fn load_published_candidates(db: &DatabaseConnection) -> Result<Vec<Value>
 
 pub async fn ask_assistant(
     State(state): State<AppState>,
-    // _user: CurrentUser,
+    OptionalCurrentUser(current_user): OptionalCurrentUser,
     Json(payload): Json<ClientRagQuery>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
     let question = payload.question.trim();
@@ -48,13 +48,21 @@ pub async fn ask_assistant(
         ));
     }
 
+    let admin_context = current_user
+        .as_ref()
+        .is_some_and(|user| user.role == crate::features::catalog::dto::UserRole::Admin)
+        .then(|| vec![
+            "La persona autenticada tiene el rol ADMIN en el panel de 42 BASE. Puede revisar solicitudes en /api/admin/artist-applications y aprobarlas o rechazarlas; moderar pistas y álbumes con /api/tracks/{track_id}/moderate y /api/albums/{album_id}/moderate; revisar eventos con /api/admin/events y /api/events/{event_id}/moderate; gestionar usuarios en /api/admin/users, salas en /api/admin/rooms y tickets en /api/tickets; y consultar /api/admin/analytics. Explica cómo completar estas tareas desde el dashboard y cita las rutas API relevantes cuando ayude. No afirmes que has ejecutado acciones: este asistente solo informa. No inventes datos en tiempo real; indica qué pantalla o endpoint del panel debe consultar el administrador.".to_string(),
+        ])
+        .unwrap_or_default();
     let body = AiRagQueryPayload {
         question,
         top_k: payload.top_k.unwrap_or(3),
         category: payload.category.as_deref(),
+        context_docs: admin_context,
     };
 
-    record_activity(
+    if let Err(error) = record_activity(
         &state.db,
         "EXTERNAL_API",
         Some("AI_SERVICE"),
@@ -62,13 +70,9 @@ pub async fn ask_assistant(
         None,
         None,
     )
-    .await
-    .map_err(|error| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("No se pudo registrar el uso de AI_SERVICE: {error}"),
-        )
-    })?;
+    .await {
+        tracing::warn!("No se pudo registrar el uso de AI_SERVICE para RAG: {error}");
+    }
     let resp = state
         .http
         .post(format!("{}/rag/query", state.ai_service_url))
@@ -83,16 +87,23 @@ pub async fn ask_assistant(
         })?;
 
     let status = resp.status();
-    let json_val: Value = resp.json().await.map_err(|e| {
+    let response_body = resp.text().await.map_err(|e| {
+        (
+            StatusCode::BAD_GATEWAY,
+            format!("No se pudo leer la respuesta de ai-service: {e}"),
+        )
+    })?;
+
+    if !status.is_success() {
+        return Err((status, response_body));
+    }
+
+    let json_val: Value = serde_json::from_str(&response_body).map_err(|e| {
         (
             StatusCode::BAD_GATEWAY,
             format!("Respuesta inválida de ai-service: {e}"),
         )
     })?;
-
-    if !status.is_success() {
-        return Err((status, json_val.to_string()));
-    }
 
     Ok(Json(json_val))
 }
@@ -291,14 +302,21 @@ pub async fn recommend_for_prompt(
             )
         })?;
     let status = resp.status();
-    let json_val: Value = resp.json().await.map_err(|error| {
+    let response_body = resp.text().await.map_err(|error| {
+        (
+            StatusCode::BAD_GATEWAY,
+            format!("No se pudo leer la respuesta de las recomendaciones de IA: {error}"),
+        )
+    })?;
+    if !status.is_success() {
+        return Err((status, response_body));
+    }
+
+    let json_val: Value = serde_json::from_str(&response_body).map_err(|error| {
         (
             StatusCode::BAD_GATEWAY,
             format!("Respuesta inválida de las recomendaciones de IA: {error}"),
         )
     })?;
-    if !status.is_success() {
-        return Err((status, json_val.to_string()));
-    }
     Ok(Json(json_val))
 }

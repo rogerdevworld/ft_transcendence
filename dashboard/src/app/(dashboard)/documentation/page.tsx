@@ -1,6 +1,7 @@
 import PageContainer from '@/components/layout/page-container';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { ApiUsageGuide } from '@/features/api-docs/api-usage-guide';
 
 const creatorTypes = [
   'Cantante',
@@ -71,6 +72,7 @@ export default function UserGuidePage() {
           </CardContent>
         </Card>
       </div>
+      <ApiUsageGuide />
     </PageContainer>
   );
 }

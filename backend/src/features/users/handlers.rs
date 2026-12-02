@@ -3,15 +3,16 @@ use axum::{
     extract::{Path, State},
     http::StatusCode,
 };
-use sea_orm::{ActiveModelTrait, EntityTrait, Set};
+use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, Set};
 
 use crate::{
+    entities::artist_follow,
     error::AppError,
     features::{
         catalog::authz::{CurrentUser, ensure_owner_or_admin, user_role_from_db, user_role_to_db},
         catalog::dto::{UserRole, parse_images, serialize_images},
         users::{
-            dto::{ArtistApplicationDto, CreateUserDto, UpdateUserDto, UserResponse},
+            dto::{ArtistApplicationDto, CreateUserDto, UpdateUserDto, UserPublicProfileResponse, UserResponse},
             model::{self, Entity as User},
         },
     },
@@ -57,6 +58,8 @@ fn authorize_profile_update(
 fn to_response(user: model::Model) -> UserResponse {
     let role = user_role_from_db(&user.role);
     let images = parse_images(&user.images);
+    let public_slug = user.public_slug.clone();
+    let artist_slug = crate::features::artists::service::artist_slug_for(&user);
 
     UserResponse {
         id: user.id,
@@ -70,6 +73,9 @@ fn to_response(user: model::Model) -> UserResponse {
         banner_image: user.banner_image,
         artist_application_status: user.artist_application_status,
         creator_type: user.creator_type,
+        allow_direct_messages: user.allow_direct_messages,
+        public_slug,
+        artist_slug,
         followers_total: 0,
         uri: format!("app:user:{}", user.id),
     }
@@ -155,6 +161,54 @@ pub async fn get_by_id(
     Ok(Json(to_response(found)))
 }
 
+// GET /api/users/slug/{slug} (public fields only)
+pub async fn get_public_by_slug(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+) -> Result<Json<UserPublicProfileResponse>, AppError> {
+    let found = User::find()
+        .filter(model::Column::PublicSlug.eq(slug.trim().to_ascii_lowercase()))
+        .one(&state.db)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Perfil de usuario no encontrado".to_string()))?;
+
+    Ok(Json(to_public_profile(&state, found).await?))
+}
+
+// GET /api/users/{id}/public (public fields only)
+pub async fn get_public_by_id(
+    State(state): State<AppState>,
+    Path(id): Path<i32>,
+) -> Result<Json<UserPublicProfileResponse>, AppError> {
+    let found = User::find_by_id(id)
+        .one(&state.db)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Perfil de usuario no encontrado".to_string()))?;
+    Ok(Json(to_public_profile(&state, found).await?))
+}
+
+async fn to_public_profile(
+    state: &AppState,
+    found: model::Model,
+) -> Result<UserPublicProfileResponse, AppError> {
+    let artist_slug = crate::features::artists::service::artist_slug_for(&found);
+    let followers_total = artist_follow::Entity::find()
+        .filter(artist_follow::Column::ArtistId.eq(found.id))
+        .count(&state.db)
+        .await?;
+    Ok(UserPublicProfileResponse {
+        id: found.id,
+        display_name: found.display_name,
+        role: user_role_from_db(&found.role),
+        country: found.country,
+        images: parse_images(&found.images),
+        public_slug: found.public_slug,
+        artist_slug,
+        allow_direct_messages: found.allow_direct_messages,
+        followers_total,
+    })
+}
+
 // PATCH /api/users/{id}
 pub async fn update(
     State(state): State<AppState>,
@@ -185,7 +239,9 @@ pub async fn update(
             "Solo artistas aprobados pueden cambiar su tipo de creador".to_string(),
         ));
     }
-
+    if payload.allow_direct_messages.is_some() && current_user.role != UserRole::Admin && !is_verified_artist {
+        return Err(AppError::Forbidden("Solo artistas aprobados pueden cambiar quién les escribe".to_string()));
+    }
     let mut active: model::ActiveModel = existing.into();
 
     if let Some(display_name) = payload.display_name {
@@ -243,6 +299,23 @@ pub async fn update(
     }
     if let Some(creator_type) = payload.creator_type {
         active.creator_type = Set(normalize_creator_type(&creator_type)?.to_string());
+    }
+    if let Some(allow_direct_messages) = payload.allow_direct_messages {
+        active.allow_direct_messages = Set(allow_direct_messages);
+    }
+    if let Some(public_slug) = payload.public_slug {
+        let normalized = public_slug.trim().to_ascii_lowercase();
+        if !normalized.is_empty() {
+            if !crate::features::artists::service::is_valid_public_slug(&normalized) {
+                return Err(AppError::BadRequest("El enlace debe tener entre 3 y 40 caracteres: letras minúsculas, números o guiones; no puede comenzar ni terminar en guion".to_string()));
+            }
+            if !crate::features::artists::service::is_public_slug_available(&state.db, &normalized, Some(id)).await? {
+                return Err(AppError::BadRequest("Ese enlace ya está en uso o no está disponible".to_string()));
+            }
+            active.public_slug = Set(Some(normalized));
+        } else {
+            active.public_slug = Set(None);
+        }
     }
 
     let updated = active.update(&state.db).await?;

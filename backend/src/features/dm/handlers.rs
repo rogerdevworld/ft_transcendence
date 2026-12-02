@@ -13,7 +13,10 @@ use sea_orm::{
 use serde::Deserialize;
 
 use crate::{
-    entities::direct_message::{self, ActiveModel as DmActiveModel, Entity as DirectMessage},
+    entities::{
+        direct_message::{self, ActiveModel as DmActiveModel, Entity as DirectMessage},
+        user::Entity as User,
+    },
     error::AppError,
     features::catalog::authz::CurrentUser,
     features::dm::dto::{DirectMessageResponse, SendDmDto, WsClientEvent},
@@ -95,6 +98,14 @@ pub async fn send_message(
         ));
     }
 
+    let receiver = User::find_by_id(receiver_id)
+        .one(&state.db)
+        .await?
+        .ok_or_else(|| AppError::NotFound("No se encontró el destinatario".to_string()))?;
+    if !receiver.allow_direct_messages {
+        return Err(AppError::Forbidden("Este usuario ha cerrado sus mensajes directos".to_string()));
+    }
+
     let now = Utc::now();
     let new_msg = DmActiveModel {
         sender_id: Set(payload.sender_id),
@@ -170,7 +181,13 @@ async fn handle_socket(mut socket: WebSocket, state: AppState, user_id: i32) {
                             if ev.event_type == "dm:send" {
                                 if let (Some(receiver_id), Some(raw_body)) = (ev.receiver_id, ev.body) {
                                     let trimmed = raw_body.trim();
-                                    if !trimmed.is_empty() && receiver_id != user_id {
+                                    let can_receive = User::find_by_id(receiver_id)
+                                        .one(&state.db)
+                                        .await
+                                        .ok()
+                                        .flatten()
+                                        .is_some_and(|receiver| receiver.allow_direct_messages);
+                                    if !trimmed.is_empty() && receiver_id != user_id && can_receive {
                                         let now = Utc::now();
                                         let record = DmActiveModel {
                                             sender_id: Set(user_id),

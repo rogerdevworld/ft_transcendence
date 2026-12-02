@@ -19,7 +19,7 @@ export async function apiFetch(input: string, init: RequestInit = {}): Promise<R
 
   if (response.status === 401 && typeof window !== 'undefined') {
     clearSession();
-    window.location.href = '/login';
+    window.location.href = '/dashboard/login';
   }
 
   return response;

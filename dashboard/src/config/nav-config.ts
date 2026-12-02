@@ -61,6 +61,13 @@ export const navGroups: NavGroup[] = [
         items: []
       },
       {
+        title: 'Asistente IA',
+        url: '/ai-chat',
+        icon: 'sparkles',
+        isActive: false,
+        items: []
+      },
+      {
         title: 'Calendar',
         url: '/calendar',
         icon: 'calendar',

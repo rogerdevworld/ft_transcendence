@@ -1,9 +1,10 @@
 'use client';
 
-import { useChat } from '@ai-sdk/react';
+import { useState, type FormEvent } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { LoadingButton } from '@/components/ui/loading-button';
+import { Textarea } from '@/components/ui/textarea';
 import { Icons } from '@/components/icons';
 import { cn } from '@/lib/utils';
 import {
@@ -16,61 +17,53 @@ import {
 } from '@/components/ui/message-scroller';
 import { Message, MessageAvatar, MessageContent } from '@/components/ui/message';
 import { Bubble, BubbleContent } from '@/components/ui/bubble';
-import { Marker, MarkerContent, MarkerIcon } from '@/components/ui/marker';
-import { chatTransport, demoChat, initialMessages, type DemoUIMessage } from '../chat';
+import { askAiAssistant } from '../api/service';
 
-type ToolPart = {
-  type: string;
-  toolName?: string;
-  state: 'input-streaming' | 'input-available' | 'output-available' | 'output-error';
-  input?: unknown;
-  output?: unknown;
-  errorText?: string;
-};
-
-function ToolMarker({ part }: { part: ToolPart }) {
-  const name = part.toolName ?? part.type.replace(/^tool-/, '');
-  const running = part.state === 'input-streaming' || part.state === 'input-available';
-  const done = part.state === 'output-available';
-  const errored = part.state === 'output-error';
-
-  return (
-    <div className='flex flex-col gap-1.5'>
-      <Marker>
-        <MarkerIcon>
-          <Icons.code />
-        </MarkerIcon>
-        {running ? (
-          <MarkerContent className='shimmer'>Running {name}…</MarkerContent>
-        ) : (
-          <MarkerContent>
-            {errored ? 'Failed' : 'Called'}{' '}
-            <span className='text-foreground font-medium'>{name}</span>
-          </MarkerContent>
-        )}
-      </Marker>
-      {done && part.output != null && (
-        <Bubble variant='outline'>
-          <BubbleContent>
-            <pre className='overflow-x-auto font-mono text-xs'>
-              {JSON.stringify(part.output, null, 2)}
-            </pre>
-          </BubbleContent>
-        </Bubble>
-      )}
-      {errored && part.errorText && <p className='text-destructive text-sm'>{part.errorText}</p>}
-    </div>
-  );
-}
+type ChatMessage = { id: string; role: 'user' | 'assistant'; text: string };
 
 export function AiChatDemo() {
-  const { messages, sendMessage, status, setMessages } = useChat<DemoUIMessage>({
-    messages: initialMessages,
-    transport: chatTransport
-  });
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [question, setQuestion] = useState('');
+  const [isBusy, setIsBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  const nextMessage = demoChat.next(messages);
-  const isBusy = status === 'submitted' || status === 'streaming';
+  async function askQuestion(questionText: string) {
+    const trimmedQuestion = questionText.trim();
+    if (!trimmedQuestion || isBusy) return;
+
+    const userMessage: ChatMessage = {
+      id: crypto.randomUUID(),
+      role: 'user',
+      text: trimmedQuestion
+    };
+    setMessages((current) => [...current, userMessage]);
+    setQuestion('');
+    setError(null);
+    setIsBusy(true);
+
+    try {
+      const result = await askAiAssistant({ question: trimmedQuestion, top_k: 3 });
+      setMessages((current) => [
+        ...current,
+        {
+          id: crypto.randomUUID(),
+          role: 'assistant',
+          text: result.sources?.length
+            ? `${result.answer}\n\nFuentes: ${result.sources.map((source) => source.title).join(' · ')}`
+            : result.answer
+        }
+      ]);
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'No se pudo consultar la IA.');
+    } finally {
+      setIsBusy(false);
+    }
+  }
+
+  function submitQuestion(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void askQuestion(question);
+  }
 
   return (
     <div className='relative flex flex-1'>
@@ -80,11 +73,11 @@ export function AiChatDemo() {
             <Icons.sparkles className='size-4' />
           </div>
           <div className='min-w-0'>
-            <p className='text-sm font-medium'>Release Assistant</p>
-            <p className='text-muted-foreground text-xs'>Scripted demo · streamed via useChat</p>
+            <p className='text-sm font-medium'>Asistente de administración</p>
+            <p className='text-muted-foreground text-xs'>Ayuda para las tareas del panel 42 BASE</p>
           </div>
-          <Badge variant='outline' className='ml-auto capitalize'>
-            {status}
+          <Badge variant='outline' className='ml-auto'>
+            {isBusy ? 'Pensando' : 'API de IA'}
           </Badge>
         </div>
 
@@ -95,84 +88,46 @@ export function AiChatDemo() {
                 {messages.length === 0 ? (
                   <div className='text-muted-foreground flex flex-1 flex-col items-center justify-center gap-2 text-center text-sm'>
                     <Icons.sparkles className='size-8' />
-                    <p>
-                      Press <span className='text-foreground font-medium'>Send</span> to stream the
-                      conversation.
-                    </p>
+                    <p>Pregunta cómo gestionar y moderar contenido desde el panel.</p>
+                    <div className='mt-3 flex flex-wrap justify-center gap-2'>
+                      {['¿Cómo apruebo una solicitud de artista?', '¿Cómo modero un lanzamiento?', '¿Dónde reviso los tickets?'].map((prompt) => (
+                        <Button key={prompt} type='button' size='sm' variant='outline' onClick={() => void askQuestion(prompt)} disabled={isBusy}>
+                          {prompt}
+                        </Button>
+                      ))}
+                    </div>
                   </div>
                 ) : (
                   messages.map((message) => {
                     const isUser = message.role === 'user';
                     return (
-                      <MessageScrollerItem
-                        key={message.id}
-                        messageId={message.id}
-                        scrollAnchor={isUser}
-                      >
+                      <MessageScrollerItem key={message.id} messageId={message.id} scrollAnchor={isUser}>
                         <Message align={isUser ? 'end' : 'start'}>
                           <MessageAvatar
                             className={cn(
                               'size-8 self-start',
-                              isUser
-                                ? 'bg-primary text-primary-foreground'
-                                : 'bg-primary/10 text-primary'
+                              isUser ? 'bg-primary text-primary-foreground' : 'bg-primary/10 text-primary'
                             )}
                           >
-                            {isUser ? (
-                              <Icons.user className='size-4' />
-                            ) : (
-                              <Icons.sparkles className='size-4' />
-                            )}
+                            {isUser ? <Icons.user className='size-4' /> : <Icons.sparkles className='size-4' />}
                           </MessageAvatar>
                           <MessageContent>
-                            {message.parts.map((part, i) => {
-                              const key = `${message.id}-${i}`;
-                              if (part.type === 'text') {
-                                return (
-                                  <Bubble
-                                    key={key}
-                                    variant={isUser ? 'default' : 'muted'}
-                                    align={isUser ? 'end' : 'start'}
-                                  >
-                                    <BubbleContent className='whitespace-pre-wrap'>
-                                      {part.text}
-                                    </BubbleContent>
-                                  </Bubble>
-                                );
-                              }
-                              if (part.type === 'reasoning') {
-                                return (
-                                  <Marker key={key}>
-                                    <MarkerIcon>
-                                      <Icons.sparkles />
-                                    </MarkerIcon>
-                                    <MarkerContent className='italic'>{part.text}</MarkerContent>
-                                  </Marker>
-                                );
-                              }
-                              if (part.type === 'dynamic-tool' || part.type.startsWith('tool-')) {
-                                return <ToolMarker key={key} part={part as unknown as ToolPart} />;
-                              }
-                              return null;
-                            })}
+                            <Bubble variant={isUser ? 'default' : 'muted'} align={isUser ? 'end' : 'start'}>
+                              <BubbleContent className='whitespace-pre-wrap'>{message.text}</BubbleContent>
+                            </Bubble>
                           </MessageContent>
                         </Message>
                       </MessageScrollerItem>
                     );
                   })
                 )}
-
-                {status === 'submitted' && (
+                {isBusy && (
                   <MessageScrollerItem messageId='pending'>
                     <Message align='start'>
                       <MessageAvatar className='bg-primary/10 text-primary size-8 self-start'>
                         <Icons.sparkles className='size-4' />
                       </MessageAvatar>
-                      <MessageContent>
-                        <Marker>
-                          <MarkerContent className='shimmer'>Thinking…</MarkerContent>
-                        </Marker>
-                      </MessageContent>
+                      <MessageContent><p className='text-muted-foreground px-3 py-2 text-sm'>Consultando al asistente…</p></MessageContent>
                     </Message>
                   </MessageScrollerItem>
                 )}
@@ -182,33 +137,35 @@ export function AiChatDemo() {
           </MessageScroller>
         </MessageScrollerProvider>
 
-        <div className='flex shrink-0 items-center gap-2 border-t px-4 py-3'>
-          <Button
-            variant='outline'
-            size='sm'
-            onClick={() => setMessages(demoChat.get(0))}
-            disabled={isBusy || messages.length === 0}
-          >
-            Restart
-          </Button>
-          <LoadingButton
-            className='ml-auto'
-            loading={isBusy}
-            loadingLabel='Streaming response'
-            disabled={!nextMessage}
-            onClick={() => {
-              if (nextMessage) void sendMessage(nextMessage);
-            }}
-          >
-            {nextMessage ? (
-              <>
-                <Icons.send className='size-4' /> Send next message
-              </>
-            ) : (
-              'End of demo'
-            )}
-          </LoadingButton>
-        </div>
+        <form onSubmit={submitQuestion} className='flex shrink-0 flex-col gap-2 border-t px-4 py-3'>
+          {error && <p role='alert' className='text-destructive text-xs'>{error}</p>}
+          <div className='flex items-end gap-2'>
+            <Textarea
+              value={question}
+              onChange={(event) => setQuestion(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.shiftKey) {
+                  event.preventDefault();
+                  event.currentTarget.form?.requestSubmit();
+                }
+              }}
+              placeholder='Escribe tu pregunta…'
+              aria-label='Tu pregunta para el asistente'
+              rows={2}
+              disabled={isBusy}
+              className='min-h-10 resize-none'
+            />
+            <LoadingButton type='submit' loading={isBusy} loadingLabel='Enviando' disabled={!question.trim()}>
+              <Icons.send className='size-4' />
+              Enviar
+            </LoadingButton>
+          </div>
+          <div className='flex justify-end'>
+            <Button type='button' variant='ghost' size='sm' onClick={() => { setMessages([]); setError(null); }} disabled={isBusy || messages.length === 0}>
+              Limpiar conversación
+            </Button>
+          </div>
+        </form>
       </div>
     </div>
   );

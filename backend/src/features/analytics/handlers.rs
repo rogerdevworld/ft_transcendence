@@ -15,6 +15,8 @@ use crate::{
         music_room::Entity as MusicRoom,
         ticket::{self, Entity as Ticket},
         track::{self, Entity as Track},
+        track_comment::{self, Entity as TrackComment},
+        track_like::{self, Entity as TrackLike},
         user::{Column as UserColumn, Entity as User},
     },
     error::AppError,
@@ -94,6 +96,36 @@ pub struct AdminAnalyticsResponse {
     pub top_artists: Vec<ArtistPlays>,
     pub top_listeners: Vec<ListenerPlays>,
     pub external_api_usage: Vec<ExternalApiUsage>,
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct CreatorMonthlyActivity {
+    pub month: String,
+    pub views: u64,
+    pub plays: u64,
+    pub likes: u64,
+    pub comments: u64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CreatorTrackAnalytics {
+    pub track_id: i32,
+    pub title: String,
+    pub media_kind: String,
+    pub views: u64,
+    pub plays: u64,
+    pub likes: u64,
+    pub comments: u64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CreatorAnalyticsResponse {
+    pub total_views: u64,
+    pub total_plays: u64,
+    pub total_likes: u64,
+    pub total_comments: u64,
+    pub monthly_activity: Vec<CreatorMonthlyActivity>,
+    pub tracks: Vec<CreatorTrackAnalytics>,
 }
 
 #[derive(Debug, FromQueryResult)]
@@ -363,7 +395,10 @@ pub async fn admin_analytics(
         .column_as(track::Column::Id, "track_id")
         .column_as(track::Column::Title, "title")
         .column_as(track::Column::Artist, "artist")
-        .expr_as(Func::count(Expr::col(activity_event::Column::Id)), "plays")
+        .expr_as(
+            Func::count(Expr::col((ActivityEvent, activity_event::Column::Id))),
+            "plays",
+        )
         .join(JoinType::InnerJoin, activity_event::Relation::Track.def())
         .filter(activity_event::Column::EventType.eq("PLAY"))
         .group_by(track::Column::Id)
@@ -388,7 +423,10 @@ pub async fn admin_analytics(
     let top_artists = ActivityEvent::find()
         .select_only()
         .column_as(track::Column::Artist, "artist")
-        .expr_as(Func::count(Expr::col(activity_event::Column::Id)), "plays")
+        .expr_as(
+            Func::count(Expr::col((ActivityEvent, activity_event::Column::Id))),
+            "plays",
+        )
         .join(JoinType::InnerJoin, activity_event::Relation::Track.def())
         .filter(activity_event::Column::EventType.eq("PLAY"))
         .group_by(track::Column::Artist)
@@ -410,7 +448,10 @@ pub async fn admin_analytics(
         .select_only()
         .column_as(UserColumn::Id, "user_id")
         .column_as(UserColumn::DisplayName, "display_name")
-        .expr_as(Func::count(Expr::col(activity_event::Column::Id)), "plays")
+        .expr_as(
+            Func::count(Expr::col((ActivityEvent, activity_event::Column::Id))),
+            "plays",
+        )
         .join(JoinType::InnerJoin, activity_event::Relation::User.def())
         .filter(activity_event::Column::EventType.eq("PLAY"))
         .group_by(UserColumn::Id)
@@ -472,6 +513,108 @@ pub async fn admin_analytics(
         top_artists,
         top_listeners,
         external_api_usage,
+    }))
+}
+
+#[derive(Default)]
+struct EngagementTotals {
+    views: u64,
+    plays: u64,
+    likes: u64,
+    comments: u64,
+}
+
+fn month_key(date: chrono::DateTime<Utc>) -> String {
+    date.format("%Y-%m").to_string()
+}
+
+pub async fn creator_analytics(
+    user: CurrentUser,
+    axum::extract::State(state): axum::extract::State<AppState>,
+) -> Result<Json<CreatorAnalyticsResponse>, AppError> {
+    let tracks = Track::find()
+        .filter(track::Column::OwnerId.eq(user.id))
+        .filter(track::Column::Status.eq("PUBLISHED"))
+        .order_by_desc(track::Column::CreatedAt)
+        .all(&state.db)
+        .await?;
+    let track_ids = tracks.iter().map(|item| item.id).collect::<Vec<_>>();
+    let mut totals = BTreeMap::<i32, EngagementTotals>::new();
+    let mut monthly = BTreeMap::<String, CreatorMonthlyActivity>::new();
+    let current_month = Utc::now().with_day(1).expect("día 1 siempre válido");
+    for offset in (0..12).rev() {
+        let date = current_month.checked_sub_months(Months::new(offset)).unwrap_or(current_month);
+        let month = date.format("%Y-%m").to_string();
+        monthly.insert(month.clone(), CreatorMonthlyActivity { month, ..Default::default() });
+    }
+    if !track_ids.is_empty() {
+        let events = ActivityEvent::find()
+            .filter(activity_event::Column::TrackId.is_in(track_ids.iter().copied()))
+            .all(&state.db)
+            .await?;
+        for event in events {
+            let Some(track_id) = event.track_id else { continue };
+            let track_totals = totals.entry(track_id).or_default();
+            let month = month_key(event.created_at);
+            if let Some(bucket) = monthly.get_mut(&month) {
+                match event.event_type.as_str() {
+                    "VIEW" => { track_totals.views += 1; bucket.views += 1; }
+                    "PLAY" => { track_totals.plays += 1; bucket.plays += 1; }
+                    _ => {}
+                }
+            } else {
+                match event.event_type.as_str() {
+                    "VIEW" => track_totals.views += 1,
+                    "PLAY" => track_totals.plays += 1,
+                    _ => {}
+                }
+            }
+        }
+
+        let likes = TrackLike::find()
+            .filter(track_like::Column::TrackId.is_in(track_ids.iter().copied()))
+            .all(&state.db)
+            .await?;
+        for like in likes {
+            totals.entry(like.track_id).or_default().likes += 1;
+            if let Some(bucket) = monthly.get_mut(&month_key(like.created_at)) { bucket.likes += 1; }
+        }
+
+        let comments = TrackComment::find()
+            .filter(track_comment::Column::TrackId.is_in(track_ids.iter().copied()))
+            .all(&state.db)
+            .await?;
+        for comment in comments {
+            totals.entry(comment.track_id).or_default().comments += 1;
+            if let Some(bucket) = monthly.get_mut(&month_key(comment.created_at)) { bucket.comments += 1; }
+        }
+    }
+
+    let mut response_tracks = tracks.into_iter().map(|item| {
+        let counts = totals.remove(&item.id).unwrap_or_default();
+        CreatorTrackAnalytics {
+            track_id: item.id,
+            title: item.title,
+            media_kind: item.media_kind,
+            views: counts.views,
+            plays: counts.plays,
+            likes: counts.likes,
+            comments: counts.comments,
+        }
+    }).collect::<Vec<_>>();
+    response_tracks.sort_by(|left, right| (right.views + right.plays + right.likes + right.comments).cmp(&(left.views + left.plays + left.likes + left.comments)));
+    let total_views = response_tracks.iter().map(|item| item.views).sum();
+    let total_plays = response_tracks.iter().map(|item| item.plays).sum();
+    let total_likes = response_tracks.iter().map(|item| item.likes).sum();
+    let total_comments = response_tracks.iter().map(|item| item.comments).sum();
+
+    Ok(Json(CreatorAnalyticsResponse {
+        total_views,
+        total_plays,
+        total_likes,
+        total_comments,
+        monthly_activity: monthly.into_values().collect(),
+        tracks: response_tracks,
     }))
 }
 

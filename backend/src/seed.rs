@@ -448,7 +448,10 @@ fn demo_event(
     }
 }
 
-pub async fn seed_demo_data(db: &DatabaseConnection, password: &str) -> Result<(), sea_orm::DbErr> {
+pub async fn seed_demo_data(
+    db: &DatabaseConnection,
+    password: Option<&str>,
+) -> Result<(), sea_orm::DbErr> {
     let txn = db.begin().await?;
     let current_month = Utc::now().with_day(1).expect("día 1 siempre válido");
     let mut ids_by_name = HashMap::new();
@@ -466,7 +469,9 @@ pub async fn seed_demo_data(db: &DatabaseConnection, password: &str) -> Result<(
         let exists = existing.is_some();
         let mut active: user::ActiveModel = existing.map(Into::into).unwrap_or_default();
         active.email = Set((*email).to_string());
-        active.password_hash = Set(Some(password.trim().to_string()));
+        if let Some(password) = password {
+            active.password_hash = Set(Some(password.trim().to_string()));
+        }
         active.display_name = Set((*display_name).to_string());
         active.role = Set((*role).to_string());
         active.subscription_plan = Set("FREE".to_string());

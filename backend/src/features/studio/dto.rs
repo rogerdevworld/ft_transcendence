@@ -14,5 +14,7 @@ pub struct StudioReleaseDto {
     pub status: PublishStatus,
     pub duration_secs: i32,
     pub is_ad: bool,
+    pub is_ppv: bool,
+    pub price_cents: Option<i32>,
     pub images: Vec<ImageObject>,
 }

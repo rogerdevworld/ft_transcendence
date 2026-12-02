@@ -257,6 +257,8 @@ pub async fn upload_media(
     let mut album_id: Option<i32> = None;
     let mut images: Option<Vec<ImageObject>> = None;
     let mut requested_kind: Option<MediaKind> = None;
+    let mut is_ppv = false;
+    let mut price_cents: Option<i32> = None;
     let mut duration_secs: Option<i32> = None;
     let mut chunk_size_opt: Option<i32> = None;
     let mut file_bytes: Option<Vec<u8>> = None;
@@ -301,6 +303,16 @@ pub async fn upload_media(
                 let v = field.text().await.unwrap_or_default();
                 duration_secs = v.trim().parse::<i32>().ok();
             }
+            "is_ppv" => {
+                let value = field.text().await.unwrap_or_default();
+                is_ppv = value.trim().eq_ignore_ascii_case("true") || value.trim() == "1";
+            }
+            "price_cents" => {
+                let value = field.text().await.unwrap_or_default();
+                price_cents = Some(value.trim().parse::<i32>().map_err(|_| {
+                    AppError::BadRequest("El campo 'price_cents' no es válido".to_string())
+                })?);
+            }
             "chunk_size" => {
                 let v = field.text().await.unwrap_or_default();
                 chunk_size_opt = v.trim().parse::<i32>().ok();
@@ -332,6 +344,16 @@ pub async fn upload_media(
         title.ok_or_else(|| AppError::BadRequest("El campo 'title' es obligatorio".to_string()))?;
     let artist = artist
         .ok_or_else(|| AppError::BadRequest("El campo 'artist' es obligatorio".to_string()))?;
+    let price_cents = if is_ppv {
+        match price_cents {
+            Some(price) if price > 0 => Some(price),
+            _ => return Err(AppError::BadRequest("El contenido PPV requiere un precio en céntimos mayor que cero".to_string())),
+        }
+    } else if price_cents.is_some() {
+        return Err(AppError::BadRequest("price_cents solo se puede indicar cuando is_ppv es true".to_string()));
+    } else {
+        None
+    };
     if let Some(album_id) = album_id {
         let album = Album::find_by_id(album_id)
             .one(&state.db)
@@ -388,6 +410,8 @@ pub async fn upload_media(
         external_id: Set(None),
         duration_secs: Set(duration_secs.unwrap_or(0)),
         is_ad: Set(false),
+        is_ppv: Set(is_ppv),
+        price_cents: Set(price_cents),
         images: Set(serialize_images(&images)),
         ..Default::default()
     }
@@ -427,6 +451,8 @@ pub async fn upload_media(
             title,
             artist,
             media_kind,
+            is_ppv,
+            price_cents,
             sha256,
             asset: MediaAssetDto {
                 file_size: file_size_u64,

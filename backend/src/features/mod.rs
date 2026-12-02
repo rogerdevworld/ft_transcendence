@@ -7,6 +7,7 @@ pub mod catalog;
 pub mod dm;
 pub mod events;
 pub mod ia;
+pub mod live_streams;
 pub mod media_delivery;
 pub mod music_rooms;
 pub mod notifications;

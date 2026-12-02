@@ -67,6 +67,8 @@ export function CreatorStudio({
   const [mediaTitle, setMediaTitle] = useState("");
   const [mediaArtist, setMediaArtist] = useState(user.display_name ?? "");
   const [mediaKind, setMediaKind] = useState<StudioRelease["media_kind"]>("AUDIO");
+  const [isPpv, setIsPpv] = useState(false);
+  const [ppvPrice, setPpvPrice] = useState("");
   const [mediaFile, setMediaFile] = useState<File | null>(null);
   const [mediaImageFiles, setMediaImageFiles] = useState<File[]>([]);
   const [mediaAlbumId, setMediaAlbumId] = useState("");
@@ -169,6 +171,10 @@ export function CreatorStudio({
       setMediaError("El título y el artista son obligatorios.");
       return;
     }
+    if (isPpv && (!Number.isFinite(Number(ppvPrice)) || Number(ppvPrice) <= 0)) {
+      setMediaError("Indica un precio PPV mayor que cero.");
+      return;
+    }
     if (!validImageFiles(mediaImageFiles)) {
       setMediaError("Cada imagen debe pesar 10 MB como máximo.");
       return;
@@ -184,6 +190,8 @@ export function CreatorStudio({
         title: mediaTitle.trim(),
         artist: mediaArtist.trim(),
         mediaKind,
+        isPpv,
+        ...(isPpv ? { priceCents: Math.round(Number(ppvPrice) * 100) } : {}),
         ...(mediaAlbumId ? { albumId: Number(mediaAlbumId) } : {}),
         ...(images.length ? { images } : {}),
       });
@@ -191,6 +199,8 @@ export function CreatorStudio({
       setMediaTitle("");
       setMediaFile(null);
       setMediaImageFiles([]);
+      setIsPpv(false);
+      setPpvPrice("");
       await reloadStudio();
     } catch (error) {
       setMediaError(errorMessage(error));
@@ -369,7 +379,8 @@ export function CreatorStudio({
                       ? "El archivo supera el límite de 500 MB."
                       : null,
                   );
-                  if (file) setMediaKind(file.type.startsWith("video/") ? "VIDEO" : "AUDIO");
+                  if (file?.type.startsWith("video/")) setMediaKind("VIDEO");
+                  else if (file && mediaKind === "VIDEO") setMediaKind("AUDIO");
                 }}
               />
               {mediaFile && <p className="truncate text-xs text-white/55">{mediaFile.name}</p>}
@@ -392,6 +403,19 @@ export function CreatorStudio({
               />
               {mediaImageFiles.length > 0 && (
                 <p className="text-xs text-white/55">{mediaImageFiles.length} imagen(es) seleccionada(s)</p>
+              )}
+            </div>
+            <div className="space-y-3 rounded-lg border border-white/10 bg-white/[0.03] p-4">
+              <label className="flex items-center gap-3 text-sm text-white/85">
+                <input type="checkbox" checked={isPpv} onChange={(event) => setIsPpv(event.target.checked)} className="size-4 accent-red-500" />
+                Contenido PPV (pago por visión)
+              </label>
+              {isPpv && (
+                <div className="space-y-2">
+                  <Label htmlFor="media-ppv-price" className="text-white/75">Precio en EUR</Label>
+                  <Input id="media-ppv-price" type="number" min="0.01" step="0.01" required value={ppvPrice} onChange={(event) => setPpvPrice(event.target.value)} placeholder="2.99" className="border-white/15 bg-[#1a1a1a] text-white" />
+                  <p className="text-xs text-white/45">Se guarda como precio en céntimos. La plataforma aún no incluye cobro ni compra automática.</p>
+                </div>
               )}
             </div>
             {mediaError && (
@@ -445,6 +469,7 @@ export function CreatorStudio({
                           <p className="truncate text-sm font-medium">{release.title}</p>
                           <p className="truncate text-xs text-white/55">
                             {release.artist} · {release.media_kind}
+                            {release.is_ppv && ` · PPV €${((release.price_cents ?? 0) / 100).toFixed(2)}`}
                             {release.album_id !== null &&
                               ` · ${albums.find((album) => album.id === release.album_id)?.title ?? "Álbum"}`}
                           </p>

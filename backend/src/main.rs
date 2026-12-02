@@ -51,19 +51,27 @@ async fn main() {
 
     if std::env::args().any(|arg| arg == "--seed-demo-data") {
         let password = match std::env::var("DEMO_SEED_PASSWORD") {
-            Ok(value) if value.trim().len() >= 12 => value,
-            _ => {
+            Ok(value) if value.trim().len() >= 12 => Some(value),
+            Ok(_) => {
                 tracing::error!(
                     "Define DEMO_SEED_PASSWORD con al menos 12 caracteres para crear las cuentas demo"
                 );
                 std::process::exit(1);
             }
+            Err(_) => None,
         };
-        if let Err(err) = seed::seed_demo_data(&db, &password).await {
+        if let Err(err) = seed::seed_demo_data(&db, password.as_deref()).await {
             tracing::error!("No se pudieron crear los datos demo: {}", err);
             std::process::exit(1);
         }
-        tracing::info!("Datos demo de toda la plataforma creados o actualizados");
+        tracing::info!(
+            "Datos demo creados o actualizados{}",
+            if password.is_some() {
+                " con acceso para las cuentas demo"
+            } else {
+                " sin contraseña para las cuentas demo"
+            }
+        );
         return;
     }
 
@@ -97,6 +105,7 @@ async fn main() {
         .merge(crate::features::tickets::routes::routes())
         .merge(crate::features::notifications::routes::routes())
         .merge(crate::features::events::routes::routes())
+        .merge(crate::features::live_streams::routes::routes())
         .merge(crate::features::admin::routes::routes())
         .merge(crate::features::spotify::routers::routes())
         .merge(crate::features::webrtc_signaling::routes::routes())

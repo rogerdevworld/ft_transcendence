@@ -1,5 +1,6 @@
 use axum::http::StatusCode;
 use redis::{AsyncCommands, aio::ConnectionManager};
+use serde_json::Value;
 
 use crate::dto::{
     KnowledgeDoc, OllamaEmbedRequest, OllamaEmbedResponse, OllamaGenerateRequest,
@@ -7,6 +8,22 @@ use crate::dto::{
 };
 
 pub const RAG_DOC_PREFIX: &str = "rag:doc:";
+
+fn ollama_error(status: reqwest::StatusCode, body: &str, action: &str) -> (StatusCode, String) {
+    let detail = serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|value| value.get("error")?.as_str().map(str::to_string))
+        .unwrap_or_else(|| body.trim().to_string());
+    let detail = if detail.is_empty() {
+        "sin detalle de error".to_string()
+    } else {
+        detail
+    };
+    (
+        StatusCode::BAD_GATEWAY,
+        format!("Ollama respondió HTTP {status} al {action}: {detail}"),
+    )
+}
 
 pub async fn embed_text(
     http: &reqwest::Client,
@@ -29,17 +46,32 @@ pub async fn embed_text(
             )
         })?;
 
-    let parsed: OllamaEmbedResponse = resp.json().await.map_err(|e| {
+    let status = resp.status();
+    let body = resp.text().await.map_err(|e| {
         (
             StatusCode::BAD_GATEWAY,
-            format!("Respuesta de embedding inválida: {e}"),
+            format!("No se pudo leer la respuesta de embedding de Ollama: {e}"),
+        )
+    })?;
+    if !status.is_success() {
+        return Err(ollama_error(status, &body, "generar embeddings"));
+    }
+    let parsed: OllamaEmbedResponse = serde_json::from_str(&body).map_err(|e| {
+        (
+            StatusCode::BAD_GATEWAY,
+            format!(
+                "Respuesta de embedding inválida (HTTP {status}, modelo {embed_model}): {e}. Cuerpo: {}",
+                body.chars().take(400).collect::<String>()
+            ),
         )
     })?;
 
-    parsed.embeddings.into_iter().next().ok_or_else(|| {
+    parsed.embeddings.into_iter().next().or_else(|| {
+        (!parsed.embedding.is_empty()).then_some(parsed.embedding)
+    }).ok_or_else(|| {
         (
             StatusCode::BAD_GATEWAY,
-            "Ollama no devolvió ningún vector".to_string(),
+            format!("Ollama no devolvió ningún vector para el modelo {embed_model}. Cuerpo: {}", body.chars().take(400).collect::<String>()),
         )
     })
 }
@@ -181,7 +213,17 @@ pub async fn generate_answer(
             )
         })?;
 
-    let parsed: OllamaGenerateResponse = resp.json().await.map_err(|e| {
+    let status = resp.status();
+    let body = resp.text().await.map_err(|e| {
+        (
+            StatusCode::BAD_GATEWAY,
+            format!("No se pudo leer la respuesta de Ollama: {e}"),
+        )
+    })?;
+    if !status.is_success() {
+        return Err(ollama_error(status, &body, "generar una respuesta"));
+    }
+    let parsed: OllamaGenerateResponse = serde_json::from_str(&body).map_err(|e| {
         (
             StatusCode::BAD_GATEWAY,
             format!("Respuesta inválida de Ollama: {e}"),

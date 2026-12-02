@@ -14,6 +14,8 @@ pub struct AdminUpdateTrackDto {
     pub artist: Option<String>,
     pub duration_secs: Option<i32>,
     pub is_ad: Option<bool>,
+    pub is_ppv: Option<bool>,
+    pub price_cents: Option<i32>,
 }
 
 #[derive(Debug, Deserialize)]

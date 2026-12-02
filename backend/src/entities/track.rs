@@ -17,6 +17,8 @@ pub struct Model {
     pub external_id: Option<String>,
     pub duration_secs: i32,
     pub is_ad: bool,
+    pub is_ppv: bool,
+    pub price_cents: Option<i32>,
     pub images: Option<String>,
     pub lyrics_json: Option<String>,
     pub created_at: DateTimeUtc,

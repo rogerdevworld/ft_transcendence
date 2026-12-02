@@ -22,6 +22,8 @@ pub struct UpdateUserDto {
     pub artist_bio: Option<String>,
     pub banner_image: Option<String>,
     pub creator_type: Option<String>,
+    pub allow_direct_messages: Option<bool>,
+    pub public_slug: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -48,8 +50,24 @@ pub struct UserResponse {
     pub banner_image: Option<String>,
     pub artist_application_status: String,
     pub creator_type: String,
+    pub allow_direct_messages: bool,
+    pub public_slug: Option<String>,
+    pub artist_slug: Option<String>,
     pub followers_total: u64,
     pub uri: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct UserPublicProfileResponse {
+    pub id: i32,
+    pub display_name: String,
+    pub role: UserRole,
+    pub country: Option<String>,
+    pub images: Vec<ImageObject>,
+    pub public_slug: Option<String>,
+    pub artist_slug: Option<String>,
+    pub allow_direct_messages: bool,
+    pub followers_total: u64,
 }
 
 #[derive(Debug, Serialize)]

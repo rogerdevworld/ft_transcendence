@@ -20,6 +20,7 @@ pub struct ArtistListItemResponse {
     pub creator_type: String,
     pub followers_total: u64,
     pub is_verified: bool,
+    pub allow_direct_messages: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -34,5 +35,6 @@ pub struct ArtistPublicProfileResponse {
     pub creator_type: String,
     pub followers_total: u64,
     pub is_verified: bool,
+    pub allow_direct_messages: bool,
     pub releases: Vec<TrackResponse>,
 }

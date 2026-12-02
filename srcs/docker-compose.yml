@@ -87,8 +87,6 @@ services:
       context: ../backend
       dockerfile: Dockerfile
     image: backend
-    environment:
-      DATABASE_URL: ${DATABASE_URL}
     restart: always
     env_file:
       - ../.env.example
@@ -139,6 +137,22 @@ services:
       networks:
         - music_rooms_net
 
+  ollama-init:
+    image: ollama/ollama:latest
+    container_name: ollama-init
+    restart: "no"
+    env_file:
+      - ../.env.example
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - 'until ollama list >/dev/null 2>&1; do sleep 2; done; ollama pull "$$CHAT_MODEL" && ollama pull "$$EMBED_MODEL"'
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    depends_on:
+      - ollama
+    networks:
+      - music_rooms_net
+
   ai-service:
     build:
       context: ../ai-service
@@ -150,16 +164,16 @@ services:
       - ../.env.example
     environment:
       OLLAMA_BASE_URL: http://ollama:11434
-      CHAT_MODEL: ${CHAT_MODEL:-qwen3.5:4b}
-      EMBED_MODEL: ${EMBED_MODEL:-nomic-embed-text}
       WHISPER_BIN: ${WHISPER_BIN:-/usr/local/bin/whisper-cli}
       WHISPER_MODEL_PATH: ${WHISPER_MODEL_PATH:-/models/ggml-small.bin}
       REDIS_URL: redis://redis:6379/0
     volumes:
       - ../models:/models
     depends_on:
-      - ollama
-      - redis
+      redis:
+        condition: service_started
+      ollama-init:
+        condition: service_started
     expose:
       - "8000"
     networks:

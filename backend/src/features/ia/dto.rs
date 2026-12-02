@@ -13,6 +13,7 @@ pub struct AiRagQueryPayload<'a> {
     pub question: &'a str,
     pub top_k: usize,
     pub category: Option<&'a str>,
+    pub context_docs: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]

@@ -33,6 +33,23 @@ use crate::{
     state::AppState,
 };
 
+pub(crate) fn validate_ppv_price(is_ppv: bool, price_cents: Option<i32>) -> Result<Option<i32>, AppError> {
+    if is_ppv {
+        match price_cents {
+            Some(price) if price > 0 => Ok(Some(price)),
+            _ => Err(AppError::BadRequest(
+                "El contenido PPV requiere un precio en céntimos mayor que cero".to_string(),
+            )),
+        }
+    } else if price_cents.is_some() {
+        Err(AppError::BadRequest(
+            "price_cents solo se puede indicar cuando is_ppv es true".to_string(),
+        ))
+    } else {
+        Ok(None)
+    }
+}
+
 pub fn parse_media_kind(raw: &str) -> MediaKind {
     match raw.trim().to_ascii_uppercase().as_str() {
         "VIDEO" => MediaKind::Video,
@@ -128,6 +145,8 @@ pub(crate) fn to_response(
         external_id: track.external_id,
         duration_secs: track.duration_secs,
         is_ad: track.is_ad,
+        is_ppv: track.is_ppv,
+        price_cents: track.price_cents,
         images,
         lyrics,
         asset: asset.map(|a| MediaAssetDto {
@@ -212,6 +231,8 @@ pub async fn create(
         external_id: Set(payload.external_id),
         duration_secs: Set(payload.duration_secs.unwrap_or(0).max(0)),
         is_ad: Set(payload.is_ad.unwrap_or(false)),
+        is_ppv: Set(payload.is_ppv.unwrap_or(false)),
+        price_cents: Set(validate_ppv_price(payload.is_ppv.unwrap_or(false), payload.price_cents)?),
         images: Set(images_json),
         lyrics_json: Set(lyrics_json),
         ..Default::default()
@@ -307,6 +328,8 @@ pub async fn update(
         ensure_album_exists(&state.db, album_id).await?;
     }
 
+    let current_is_ppv = track.is_ppv;
+    let current_price_cents = track.price_cents;
     let mut active: model::ActiveModel = track.into();
 
     if let Some(title) = payload.title {
@@ -358,6 +381,16 @@ pub async fn update(
 
     if let Some(is_ad) = payload.is_ad {
         active.is_ad = Set(is_ad);
+    }
+    if payload.is_ppv.is_some() || payload.price_cents.is_some() {
+        let is_ppv = payload.is_ppv.unwrap_or(current_is_ppv);
+        let price_cents = if is_ppv {
+            payload.price_cents.or(current_price_cents)
+        } else {
+            None
+        };
+        active.is_ppv = Set(is_ppv);
+        active.price_cents = Set(validate_ppv_price(is_ppv, price_cents)?);
     }
 
     if let Some(images) = payload.images {

@@ -59,6 +59,8 @@ pub async fn list_releases(
             status: parse_publish_status(&t.status),
             duration_secs: t.duration_secs,
             is_ad: t.is_ad,
+            is_ppv: t.is_ppv,
+            price_cents: t.price_cents,
             images: parse_images(&t.images),
         })
         .collect();

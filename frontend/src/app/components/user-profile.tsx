@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import {
   BadgeCheck,
   CalendarDays,
+  ChartNoAxesCombined,
   ChevronLeft,
   CircleUserRound,
   Disc3,
@@ -15,11 +16,13 @@ import {
 import { CreatorStudio } from "@/app/components/creator-studio";
 import { ArtistAdminPanel } from "@/app/components/artist-admin-panel";
 import { ArtistEvents } from "@/app/components/artist-events";
+import { CreatorAnalytics } from "@/app/components/creator-analytics";
 import { Button } from "@/app/components/ui/button";
 import { Input } from "@/app/components/ui/input";
 import { Label } from "@/app/components/ui/label";
 import {
   applyForArtist,
+  checkArtistSlugAvailability,
   fetchMyProfile,
   fetchMyFollowing,
   saveCurrentUser,
@@ -31,7 +34,7 @@ import {
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
-type ProfileSection = "profile" | "artist" | "events" | "creator" | "albums" | "admin" | "settings";
+type ProfileSection = "profile" | "artist" | "events" | "creator" | "albums" | "analytics" | "admin" | "settings";
 
 const CREATOR_TYPES = [
   ["SINGER", "Cantante"],
@@ -69,6 +72,9 @@ export function UserProfile({
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
   const [artistBio, setArtistBio] = useState("");
   const [creatorType, setCreatorType] = useState("MUSICIAN");
+  const [allowDirectMessages, setAllowDirectMessages] = useState(true);
+  const [publicSlug, setPublicSlug] = useState("");
+  const [slugStatus, setSlugStatus] = useState<"idle" | "checking" | "available" | "taken" | "invalid">("idle");
   const [bannerFile, setBannerFile] = useState<File | null>(null);
   const [bannerPreviewUrl, setBannerPreviewUrl] = useState<string | null>(null);
   const [applicationMessage, setApplicationMessage] = useState("");
@@ -102,6 +108,8 @@ export function UserProfile({
         setCountry(user.country ?? "");
         setArtistBio(user.artist_bio ?? "");
         setCreatorType(user.creator_type ?? "MUSICIAN");
+        setAllowDirectMessages(user.allow_direct_messages ?? true);
+        setPublicSlug(user.public_slug ?? "");
         saveCurrentUser(user);
       } catch (error) {
         if (active) setProfileError(errorMessage(error));
@@ -115,6 +123,26 @@ export function UserProfile({
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!profile || !publicSlug.trim()) {
+      setSlugStatus("idle");
+      return;
+    }
+    const slug = publicSlug.trim().toLowerCase();
+    if (!/^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])$/.test(slug)) {
+      setSlugStatus("invalid");
+      return;
+    }
+    setSlugStatus("checking");
+    let active = true;
+    const timer = window.setTimeout(() => {
+      void checkArtistSlugAvailability(slug)
+        .then((available) => { if (active) setSlugStatus(available ? "available" : "taken"); })
+        .catch(() => { if (active) setSlugStatus("idle"); });
+    }, 350);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [profile?.id, profile?.role, profile?.artist_application_status, publicSlug]);
 
   useEffect(() => {
     if (profileLoading) return;
@@ -159,6 +187,10 @@ export function UserProfile({
       setProfileError("El nombre visible es obligatorio.");
       return;
     }
+    if (publicSlug.trim() && slugStatus !== "available") {
+      setProfileError(slugStatus === "taken" ? "Ese enlace ya está en uso." : "Espera a que se valide el enlace público.");
+      return;
+    }
 
     setSavingProfile(true);
     setProfileError(null);
@@ -172,14 +204,16 @@ export function UserProfile({
       const updated = await updateMyProfile(profile.id, {
         display_name: trimmedName,
         country: country.trim(),
+        public_slug: publicSlug.trim().toLowerCase(),
         ...(images ? { images } : {}),
       });
       setProfile(updated);
       setDisplayName(updated.display_name ?? "");
       setCountry(updated.country ?? "");
+      setPublicSlug(updated.public_slug ?? "");
       setAvatarFile(null);
       saveCurrentUser(updated);
-      setProfileNotice("Tu perfil se ha actualizado.");
+      setProfileNotice("Tu perfil y los ajustes de cuenta se han actualizado.");
     } catch (error) {
       setProfileError(errorMessage(error));
     } finally {
@@ -217,10 +251,12 @@ export function UserProfile({
         country: profile.country ?? "",
         artist_bio: artistBio,
         creator_type: creatorType,
+        allow_direct_messages: allowDirectMessages,
         ...(uploaded ? { banner_image: uploaded.image.url } : {}),
       });
       setProfile(updated);
       setArtistBio(updated.artist_bio ?? "");
+      setAllowDirectMessages(updated.allow_direct_messages ?? true);
       setBannerFile(null);
       saveCurrentUser(updated);
       setArtistNotice("Tu perfil público se ha actualizado.");
@@ -239,6 +275,7 @@ export function UserProfile({
   const isAdmin = role === "ADMIN";
   const sections: { id: ProfileSection; label: string; icon: LucideIcon }[] = [
     { id: "profile", label: "Perfil personal", icon: UserRound },
+    ...(canPublish ? [{ id: "analytics" as const, label: "Dashboard musical", icon: ChartNoAxesCombined }] : []),
     ...(!isAdmin
       ? [
           {
@@ -295,15 +332,6 @@ export function UserProfile({
           aria-label="Navegación de cuenta"
           className="flex gap-2 overflow-x-auto border-b border-white/15 pb-2 lg:flex-col lg:overflow-visible lg:border-b-0 lg:border-r lg:pb-0 lg:pr-5"
         >
-          {isAdmin && (
-            <a
-              href="/dashboard"
-              className="flex shrink-0 items-center gap-3 rounded-lg bg-red-500 px-3 py-2.5 text-left text-sm font-medium text-white transition hover:bg-red-400 lg:mb-2"
-            >
-              <Settings2 size={17} />
-              Dashboard musical
-            </a>
-          )}
           {sections.map(({ id, label, icon: Icon }) => (
             <button
               key={id}
@@ -391,7 +419,7 @@ export function UserProfile({
                         {following.map((artist) => (
                           <a
                             key={artist.id}
-                            href={`/${artist.slug}`}
+                            href={`/artists/${artist.slug}`}
                             className="flex min-w-0 items-center gap-3 rounded-lg border border-white/10 p-3 transition hover:bg-white/5"
                           >
                             <span className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-full bg-white/10 text-sm font-semibold">
@@ -415,6 +443,8 @@ export function UserProfile({
                 </section>
               )}
 
+              {activeSection === "analytics" && canPublish && <CreatorAnalytics />}
+
               {activeSection === "artist" && (
                 isArtist ? (
                   <section className="space-y-5">
@@ -431,7 +461,7 @@ export function UserProfile({
                         </p>
                       </div>
                       <a
-                        href={`/artists/${profile.id}`}
+                        href={profile.public_slug || profile.artist_slug ? `/artists/${profile.public_slug ?? profile.artist_slug}` : `/artists/${profile.id}`}
                         target="_blank"
                         rel="noreferrer"
                         className="text-sm font-medium text-red-400 hover:text-red-300"
@@ -504,6 +534,13 @@ export function UserProfile({
                           placeholder="Cuéntale al público quién eres y qué creas."
                         />
                       </div>
+                      <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-white/10 bg-white/[0.03] p-4">
+                        <input type="checkbox" checked={allowDirectMessages} onChange={(event) => setAllowDirectMessages(event.target.checked)} className="mt-1 accent-white" />
+                        <span>
+                          <span className="block text-sm font-medium text-white">Aceptar mensajes directos</span>
+                          <span className="mt-1 block text-xs leading-5 text-white/55">Si desactivas esta opción, otros usuarios no podrán iniciar una conversación desde tu perfil.</span>
+                        </span>
+                      </label>
                       {artistError && (
                         <p role="alert" className="text-sm text-red-300">{artistError}</p>
                       )}
@@ -653,6 +690,17 @@ export function UserProfile({
                         />
                       </div>
                       <div className="space-y-2">
+                        <Label htmlFor="user-public-slug" className="text-white/80">Enlace de tu perfil</Label>
+                        <div className="flex items-center rounded-md border border-white/15 bg-[#1a1a1a] px-3 text-sm text-white/55">
+                          <span className="shrink-0">42base/artists/</span>
+                          <Input id="user-public-slug" value={publicSlug} onChange={(event) => setPublicSlug(event.target.value.toLowerCase().replace(/\s+/g, "-"))} maxLength={40} placeholder="mi-perfil" className="border-0 bg-transparent text-white shadow-none focus-visible:ring-0" />
+                        </div>
+                        <p aria-live="polite" className={`text-xs ${slugStatus === "available" ? "text-emerald-300" : slugStatus === "taken" || slugStatus === "invalid" ? "text-red-300" : "text-white/45"}`}>
+                          {slugStatus === "checking" ? "Comprobando disponibilidad…" : slugStatus === "available" ? "Este enlace está disponible." : slugStatus === "taken" ? "Este enlace ya está en uso." : slugStatus === "invalid" ? "Usa 3–40 letras minúsculas, números o guiones; sin guion al principio o al final." : publicSlug ? "Comprueba el enlace antes de guardar." : "Elige un nombre para tu enlace público."}
+                        </p>
+                        {(profile.public_slug || profile.artist_slug) && <a href={`/artists/${profile.public_slug ?? profile.artist_slug}`} target="_blank" rel="noreferrer" className="inline-block text-sm text-red-300 hover:text-red-200">Ver mi perfil público</a>}
+                      </div>
+                      <div className="space-y-2">
                         <Label htmlFor="profile-email" className="text-white/80">Email</Label>
                         <Input
                           id="profile-email"
@@ -693,7 +741,7 @@ export function UserProfile({
                       )}
                       <Button
                         type="submit"
-                        disabled={savingProfile || Boolean(avatarFile && avatarFile.size > MAX_IMAGE_BYTES)}
+                        disabled={savingProfile || Boolean(avatarFile && avatarFile.size > MAX_IMAGE_BYTES) || slugStatus === "checking" || slugStatus === "taken" || slugStatus === "invalid"}
                         className="bg-white text-black hover:bg-white/85"
                       >
                         {savingProfile ? "Guardando…" : "Guardar cambios"}

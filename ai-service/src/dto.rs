@@ -33,7 +33,10 @@ pub struct OllamaEmbedRequest<'a> {
 
 #[derive(Deserialize)]
 pub struct OllamaEmbedResponse {
+    #[serde(default)]
     pub embeddings: Vec<Vec<f32>>,
+    #[serde(default)]
+    pub embedding: Vec<f32>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -111,6 +114,8 @@ pub struct RagQueryRequest {
     #[serde(default = "default_top_k")]
     pub top_k: usize,
     pub category: Option<String>,
+    #[serde(default)]
+    pub context_docs: Vec<String>,
 }
 
 fn default_top_k() -> usize {

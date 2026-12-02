@@ -10,6 +10,9 @@ export interface AuthUser {
   banner_image?: string | null;
   artist_application_status?: "NONE" | "PENDING" | "APPROVED" | "REJECTED";
   creator_type?: string;
+  allow_direct_messages?: boolean;
+  public_slug?: string | null;
+  artist_slug?: string | null;
 }
 
 export type CreatorEvent = {
@@ -54,6 +57,8 @@ export interface StudioRelease {
     | "ARCHIVED";
   duration_secs: number;
   is_ad: boolean;
+  is_ppv: boolean;
+  price_cents: number | null;
   images: { url: string; width?: number | null; height?: number | null }[];
 }
 
@@ -76,6 +81,32 @@ export interface UserPlaylist {
   description: string | null;
   is_public: boolean;
   tracks: { track_id: number; position: number }[];
+}
+
+export interface TrackEngagement {
+  views: number;
+  plays: number;
+  likes: number;
+  comments: number;
+  viewer_liked: boolean;
+}
+
+export interface TrackComment {
+  id: number;
+  track_id: number;
+  user_id: number;
+  display_name: string;
+  body: string;
+  created_at: string;
+}
+
+export interface CreatorAnalytics {
+  total_views: number;
+  total_plays: number;
+  total_likes: number;
+  total_comments: number;
+  monthly_activity: { month: string; views: number; plays: number; likes: number; comments: number }[];
+  tracks: { track_id: number; title: string; media_kind: string; views: number; plays: number; likes: number; comments: number }[];
 }
 
 export interface CatalogTrack extends StudioRelease {
@@ -101,7 +132,20 @@ export interface ArtistPublicProfile {
   creator_type: string;
   followers_total: number;
   is_verified: boolean;
+  allow_direct_messages: boolean;
   releases: CatalogTrack[];
+}
+
+export interface UserPublicProfile {
+  id: number;
+  display_name: string;
+  role: string;
+  country: string | null;
+  images: NonNullable<AuthUser["images"]>;
+  public_slug: string | null;
+  artist_slug: string | null;
+  allow_direct_messages: boolean;
+  followers_total: number;
 }
 
 export interface ArtistDirectoryItem {
@@ -115,6 +159,7 @@ export interface ArtistDirectoryItem {
   creator_type: string;
   followers_total: number;
   is_verified: boolean;
+  allow_direct_messages: boolean;
 }
 
 export interface DirectMessage {
@@ -163,6 +208,8 @@ export interface MediaUploadResult {
   title: string;
   artist: string;
   media_kind: StudioRelease["media_kind"];
+  is_ppv: boolean;
+  price_cents: number | null;
   sha256: string;
 }
 
@@ -173,6 +220,15 @@ export interface UpdateProfilePayload {
   artist_bio?: string;
   banner_image?: string;
   creator_type?: string;
+  allow_direct_messages?: boolean;
+  public_slug?: string;
+}
+
+export interface CreatePlaylistPayload {
+  title: string;
+  description?: string;
+  is_public?: boolean;
+  track_ids?: number[];
 }
 
 interface LoginChallenge {
@@ -196,11 +252,14 @@ const TOKEN_KEY = "access_token";
 const USER_KEY = "current_user";
 
 async function responseError(response: Response, fallback: string): Promise<Error> {
+  const raw = await response.text();
+  if (!raw) return new Error(fallback);
+
   try {
-    const body = (await response.json()) as { message?: string; error?: string };
-    return new Error(body.message || body.error || fallback);
+    const body = JSON.parse(raw) as { message?: string; error?: string };
+    return new Error(body.message || body.error || raw);
   } catch {
-    return new Error(fallback);
+    return new Error(raw || fallback);
   }
 }
 
@@ -330,6 +389,50 @@ export async function recordTrackPlay(trackId: number): Promise<void> {
   }
 }
 
+export async function fetchTrackEngagement(trackId: number): Promise<TrackEngagement> {
+  const response = getCurrentUser()
+    ? await authenticatedFetch(`/api/tracks/${trackId}/engagement`)
+    : await fetch(`/api/tracks/${trackId}/engagement`);
+  if (!response.ok) throw await responseError(response, "No se pudieron cargar las estadísticas del contenido.");
+  return (await response.json()) as TrackEngagement;
+}
+
+export async function fetchTrackComments(trackId: number): Promise<TrackComment[]> {
+  const response = await fetch(`/api/tracks/${trackId}/comments`);
+  if (!response.ok) throw await responseError(response, "No se pudieron cargar los comentarios.");
+  return (await response.json()) as TrackComment[];
+}
+
+export async function likeTrack(trackId: number): Promise<void> {
+  const response = await authenticatedFetch(`/api/tracks/${trackId}/likes`, { method: "POST" });
+  if (!response.ok) throw await responseError(response, "No se pudo guardar el me gusta.");
+}
+
+export async function unlikeTrack(trackId: number): Promise<void> {
+  const response = await authenticatedFetch(`/api/tracks/${trackId}/likes`, { method: "DELETE" });
+  if (!response.ok) throw await responseError(response, "No se pudo quitar el me gusta.");
+}
+
+export async function createTrackComment(trackId: number, body: string): Promise<TrackComment> {
+  const response = await authenticatedFetch(`/api/tracks/${trackId}/comments`, {
+    method: "POST",
+    body: JSON.stringify({ body }),
+  });
+  if (!response.ok) throw await responseError(response, "No se pudo publicar el comentario.");
+  return (await response.json()) as TrackComment;
+}
+
+export async function deleteTrackComment(trackId: number, commentId: number): Promise<void> {
+  const response = await authenticatedFetch(`/api/tracks/${trackId}/comments/${commentId}`, { method: "DELETE" });
+  if (!response.ok) throw await responseError(response, "No se pudo eliminar el comentario.");
+}
+
+export async function fetchMyCreatorAnalytics(): Promise<CreatorAnalytics> {
+  const response = await authenticatedFetch("/api/users/me/analytics");
+  if (!response.ok) throw await responseError(response, "No se pudieron cargar las estadísticas del creador.");
+  return (await response.json()) as CreatorAnalytics;
+}
+
 export async function fetchMyProfile(): Promise<AuthUser> {
   const response = await authenticatedFetch("/api/users/me");
   return (await response.json()) as AuthUser;
@@ -372,6 +475,29 @@ export async function fetchPublicArtistBySlug(slug: string): Promise<ArtistPubli
   return (await response.json()) as ArtistPublicProfile;
 }
 
+export async function fetchPublicUserBySlug(slug: string): Promise<UserPublicProfile> {
+  const response = await fetch(`/api/users/slug/${encodeURIComponent(slug)}`);
+  if (!response.ok) {
+    throw await responseError(response, "No se pudo cargar el perfil de usuario.");
+  }
+  return (await response.json()) as UserPublicProfile;
+}
+
+export async function fetchPublicUserById(userId: string | number): Promise<UserPublicProfile> {
+  const response = await fetch(`/api/users/${encodeURIComponent(userId)}/public`);
+  if (!response.ok) {
+    throw await responseError(response, "No se pudo cargar el enlace del perfil.");
+  }
+  return (await response.json()) as UserPublicProfile;
+}
+
+export async function checkArtistSlugAvailability(slug: string): Promise<boolean> {
+  const response = await authenticatedFetch(`/api/users/slug-availability?slug=${encodeURIComponent(slug)}`);
+  if (!response.ok) throw await responseError(response, "No se pudo validar el enlace público.");
+  const result = (await response.json()) as { available: boolean };
+  return result.available;
+}
+
 export async function fetchArtistDirectory(query = ""): Promise<ArtistDirectoryItem[]> {
   const params = new URLSearchParams();
   if (query.trim()) params.set("q", query.trim());
@@ -388,11 +514,11 @@ export async function fetchMyFollowing(): Promise<ArtistDirectoryItem[]> {
 }
 
 export async function followArtist(artistId: number): Promise<void> {
-  await authenticatedFetch(`/api/artists/${artistId}/follow`, { method: "POST" });
+  await authenticatedFetch(`/api/users/${artistId}/follow`, { method: "POST" });
 }
 
 export async function unfollowArtist(artistId: number): Promise<void> {
-  await authenticatedFetch(`/api/artists/${artistId}/follow`, { method: "DELETE" });
+  await authenticatedFetch(`/api/users/${artistId}/follow`, { method: "DELETE" });
 }
 
 export async function fetchConversation(
@@ -462,6 +588,14 @@ export async function fetchPublicArtistEvents(userId: string | number): Promise<
   const response = await fetch(`/api/artists/${encodeURIComponent(userId)}/events`);
   if (!response.ok) {
     throw await responseError(response, "No se pudieron cargar los eventos del artista.");
+  }
+  return (await response.json()) as CreatorEvent[];
+}
+
+export async function fetchPublicEvents(): Promise<CreatorEvent[]> {
+  const response = await fetch("/api/events");
+  if (!response.ok) {
+    throw await responseError(response, "No se pudieron cargar los eventos públicos.");
   }
   return (await response.json()) as CreatorEvent[];
 }
@@ -561,6 +695,8 @@ export async function uploadCreatorMedia(payload: {
   mediaKind: StudioRelease["media_kind"];
   albumId?: number;
   images?: NonNullable<AuthUser["images"]>;
+  isPpv?: boolean;
+  priceCents?: number;
 }): Promise<MediaUploadResult> {
   const formData = new FormData();
   formData.append("file", payload.file);
@@ -572,6 +708,10 @@ export async function uploadCreatorMedia(payload: {
   }
   if (payload.images?.length) {
     formData.append("images", JSON.stringify(payload.images));
+  }
+  formData.append("is_ppv", String(payload.isPpv ?? false));
+  if (payload.isPpv && payload.priceCents !== undefined) {
+    formData.append("price_cents", String(payload.priceCents));
   }
   const response = await authenticatedFetch("/api/uploads/media", {
     method: "POST",
@@ -588,6 +728,14 @@ export async function fetchStudioReleases(): Promise<StudioRelease[]> {
 export async function fetchMyPlaylists(): Promise<UserPlaylist[]> {
   const response = await authenticatedFetch("/api/playlists");
   return (await response.json()) as UserPlaylist[];
+}
+
+export async function createPlaylist(payload: CreatePlaylistPayload): Promise<UserPlaylist> {
+  const response = await authenticatedFetch("/api/playlists", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+  return (await response.json()) as UserPlaylist;
 }
 
 export async function fetchCatalogTracks(): Promise<CatalogTrack[]> {

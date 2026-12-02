@@ -20,6 +20,8 @@ pub struct Model {
     pub artist_application_status: String,
     pub artist_application_message: Option<String>,
     pub creator_type: String,
+    pub allow_direct_messages: bool,
+    pub public_slug: Option<String>,
     pub created_at: DateTimeWithTimeZone,
     #[sea_orm(unique)]
     pub google_id: Option<String>,

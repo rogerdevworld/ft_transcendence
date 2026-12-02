@@ -238,13 +238,18 @@ pub async fn query_rag(
     .await?;
 
     let mut conn = state.redis.clone();
-    let (sources, context_block) = retrieve_top_docs(
+    let (sources, retrieved_context) = retrieve_top_docs(
         &mut conn,
         &question_vec,
         payload.top_k,
         payload.category.as_deref(),
     )
     .await?;
+    let context_block = if payload.context_docs.is_empty() {
+        retrieved_context
+    } else {
+        format!("{retrieved_context}\n\nContexto operativo adicional:\n{}", payload.context_docs.join("\n\n"))
+    };
 
     let prompt = format!(
         "Eres el asistente de soporte y conocimiento de Music Room. Responde de forma clara, breve y útil basándote en el contexto recuperado. Si el contexto no contiene la respuesta exacta, indícalo sin inventar datos.\n\nContexto:\n{}\n\nPregunta del usuario:\n{}",

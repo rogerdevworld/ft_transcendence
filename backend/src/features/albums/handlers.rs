@@ -88,6 +88,8 @@ async fn map_track_with_asset(
         external_id: t.external_id,
         duration_secs: t.duration_secs,
         is_ad: t.is_ad,
+        is_ppv: t.is_ppv,
+        price_cents: t.price_cents,
         images,
         lyrics,
         asset: asset.map(|a| MediaAssetDto {

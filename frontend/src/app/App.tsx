@@ -33,7 +33,7 @@ import {
   X,
 } from "lucide-react";
 import { ImageWithFallback } from "@/app/components/figma/ImageWithFallback";
-import { ArtistPublicProfile } from "@/app/components/artist-public-profile";
+import { ArtistPublicProfile, PublicProfileBySlug } from "@/app/components/artist-public-profile";
 import { AccountMenu } from "@/app/components/account-menu";
 import { UserProfile } from "@/app/components/user-profile";
 import { NotificationInbox } from "@/app/components/notification-inbox";
@@ -42,11 +42,17 @@ import { DirectMessagesPanel } from "@/app/components/direct-messages-panel";
 import { startThemeTransition } from "@/lib/theme-transition";
 import {
   fetchAlbums,
+  fetchArtistDirectory,
   fetchCatalogTracks,
   fetchMyFollowing,
   fetchMyPlaylists,
+  fetchPublicUserById,
+  createPlaylist,
   fetchStudioReleases,
   getCurrentUser,
+  fetchTrackEngagement,
+  likeTrack,
+  unlikeTrack,
   recordTrackPlay,
   type AuthUser,
   type CatalogTrack,
@@ -64,6 +70,7 @@ type MediaItem = {
   meta: string;
   status?: string;
   trackId?: number;
+  artistId?: number;
 };
 
 type PlaybackSnapshot = {
@@ -72,6 +79,15 @@ type PlaybackSnapshot = {
 };
 
 const PLAYBACK_STORAGE_KEY = "music-room-playback";
+const NAVIGATION_STORAGE_KEY = "music-room-navigation";
+
+type NavigationSnapshot = {
+  activeFilter: string;
+  view: "home" | "profile" | "notifications" | "library" | "discover";
+  profileInitialSection: "profile" | "creator";
+  audioSettingsOpen: boolean;
+  dark: boolean;
+};
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -325,6 +341,33 @@ const filterOptions = [
 
 const filters = filterOptions.map(({ label }) => label);
 
+function readNavigationSnapshot(): NavigationSnapshot | null {
+  const raw = localStorage.getItem(NAVIGATION_STORAGE_KEY);
+  if (!raw) return null;
+
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!isRecord(parsed)) return null;
+    const validViews = ["home", "profile", "notifications", "library", "discover"];
+    if (
+      typeof parsed.activeFilter !== "string" ||
+      !filters.includes(parsed.activeFilter) ||
+      typeof parsed.view !== "string" ||
+      !validViews.includes(parsed.view) ||
+      (parsed.profileInitialSection !== "profile" && parsed.profileInitialSection !== "creator") ||
+      typeof parsed.audioSettingsOpen !== "boolean" ||
+      typeof parsed.dark !== "boolean"
+    ) {
+      localStorage.removeItem(NAVIGATION_STORAGE_KEY);
+      return null;
+    }
+    return parsed as NavigationSnapshot;
+  } catch {
+    localStorage.removeItem(NAVIGATION_STORAGE_KEY);
+    return null;
+  }
+}
+
 function matchesFilter(item: MediaItem, filter: string) {
   return (
     filter === "All" ||
@@ -362,9 +405,18 @@ function IconButton({
 }
 
 function MediaApp() {
-  const [dark, setDark] = useState(true);
-  const [activeFilter, setActiveFilter] = useState("All");
+  const [restoredNavigation] = useState(readNavigationSnapshot);
+  const [dark, setDark] = useState(restoredNavigation?.dark ?? true);
+  const [activeFilter, setActiveFilter] = useState(restoredNavigation?.activeFilter ?? "All");
   const [query, setQuery] = useState("");
+  const [catalogTracks, setCatalogTracks] = useState<CatalogTrack[]>([]);
+  const [artistDirectory, setArtistDirectory] = useState<ArtistDirectoryItem[]>([]);
+  const [selectedCreatorSlug, setSelectedCreatorSlug] = useState<string | null>(null);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
+  const [searchArtists, setSearchArtists] = useState<ArtistDirectoryItem[]>([]);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchLoading, setSearchLoading] = useState(false);
   const [restoredPlayback] = useState<PlaybackSnapshot | null>(() =>
     readPlaybackSnapshot(),
   );
@@ -375,73 +427,251 @@ function MediaApp() {
   const [muted, setMuted] = useState(false);
   const [volume, setVolume] = useState(0.8);
   const [playbackRate, setPlaybackRate] = useState(1);
-  const [audioSettingsOpen, setAudioSettingsOpen] = useState(false);
+  const [audioSettingsOpen, setAudioSettingsOpen] = useState(restoredNavigation?.audioSettingsOpen ?? false);
   const [audioError, setAudioError] = useState<string | null>(null);
   const [currentTime, setCurrentTime] = useState(
     () => restoredPlayback?.currentTime ?? 0,
   );
   const [audioDuration, setAudioDuration] = useState(0);
   const [liked, setLiked] = useState(false);
+  const [likeBusy, setLikeBusy] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(true);
-  const [profileOpen, setProfileOpen] = useState(false);
-  const [notificationsOpen, setNotificationsOpen] = useState(false);
-  const [libraryOpen, setLibraryOpen] = useState(false);
-  const [discoverOpen, setDiscoverOpen] = useState(false);
-  const [chatOpen, setChatOpen] = useState(false);
-  const [profileInitialSection, setProfileInitialSection] = useState<"profile" | "creator">("profile");
+  const [profileOpen, setProfileOpen] = useState(restoredNavigation?.view === "profile");
+  const [notificationsOpen, setNotificationsOpen] = useState(restoredNavigation?.view === "notifications");
+  const [libraryOpen, setLibraryOpen] = useState(restoredNavigation?.view === "library");
+  const [discoverOpen, setDiscoverOpen] = useState(restoredNavigation?.view === "discover");
+  const [directMessagesOpen, setDirectMessagesOpen] = useState(false);
+  const [profileInitialSection, setProfileInitialSection] = useState<"profile" | "creator">(
+    restoredNavigation?.profileInitialSection ?? "profile",
+  );
   const audioRef = useRef<HTMLAudioElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const isVideoSelected = selected.type === "Movie" || selected.type === "Series";
+  const activeMediaRef = isVideoSelected ? videoRef : audioRef;
   const pendingResumeRef = useRef<number | null>(
     restoredPlayback?.currentTime ?? null,
   );
+
+  useEffect(() => {
+    const view: NavigationSnapshot["view"] = profileOpen
+      ? "profile"
+      : notificationsOpen
+        ? "notifications"
+        : libraryOpen
+          ? "library"
+          : discoverOpen
+            ? "discover"
+            : "home";
+    localStorage.setItem(
+      NAVIGATION_STORAGE_KEY,
+      JSON.stringify({ activeFilter, view, profileInitialSection, audioSettingsOpen, dark } satisfies NavigationSnapshot),
+    );
+  }, [activeFilter, audioSettingsOpen, dark, discoverOpen, libraryOpen, notificationsOpen, profileInitialSection, profileOpen]);
   const waveformBars = useMemo(
     () => createWaveformBars(selected.trackId ?? 1),
     [selected.trackId],
   );
 
   useEffect(() => {
+    let active = true;
+    fetchCatalogTracks()
+      .then((tracks) => {
+        if (!active) return;
+        setCatalogTracks(tracks);
+        setCatalogError(null);
+        const restoredTrack = restoredPlayback?.item.trackId
+          ? tracks.find((track) => track.id === restoredPlayback.item.trackId)
+          : undefined;
+        if (restoredTrack) {
+          setSelected(catalogTrackToMediaItem(restoredTrack));
+        } else if (!restoredPlayback && tracks.length > 0) {
+          setSelected(catalogTrackToMediaItem(tracks[0]));
+        }
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setCatalogError(
+            error instanceof Error ? error.message : "No se pudo conectar con el catálogo.",
+          );
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [restoredPlayback]);
+
+  useEffect(() => {
+    let active = true;
+    fetchArtistDirectory()
+      .then((artists) => { if (active) setArtistDirectory(artists); })
+      .catch(() => { if (active) setArtistDirectory([]); });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    const searchTerm = query.trim();
+    if (!searchTerm) {
+      setSearchArtists([]);
+      setSearchError(null);
+      setSearchLoading(false);
+      setSearchOpen(false);
+      return;
+    }
+
+    let active = true;
+    const timerId = window.setTimeout(() => {
+      setSearchLoading(true);
+      void fetchArtistDirectory(searchTerm)
+        .then((artists) => {
+          if (active) {
+            setSearchArtists(artists);
+            setSearchError(null);
+            setSearchOpen(true);
+          }
+        })
+        .catch((error: unknown) => {
+          if (active) {
+            setSearchArtists([]);
+            setSearchError(
+              error instanceof Error ? error.message : "No se pudieron buscar perfiles.",
+            );
+            setSearchOpen(true);
+          }
+        })
+        .finally(() => {
+          if (active) setSearchLoading(false);
+        });
+    }, 250);
+    return () => {
+      active = false;
+      window.clearTimeout(timerId);
+    };
+  }, [query]);
+
+  useEffect(() => {
     const saveBeforePageExit = () => {
-      const audio = audioRef.current;
-      if (selected.trackId && audio) {
-        savePlaybackSnapshot(selected, audio.currentTime);
+      const media = activeMediaRef.current;
+      if (selected.trackId && media) {
+        savePlaybackSnapshot(selected, media.currentTime);
       }
     };
     window.addEventListener("pagehide", saveBeforePageExit);
     return () => window.removeEventListener("pagehide", saveBeforePageExit);
-  }, [selected]);
+  }, [selected, activeMediaRef]);
+
+  useEffect(() => {
+    let active = true;
+    if (!selected.trackId) {
+      setLiked(false);
+      return () => { active = false; };
+    }
+    fetchTrackEngagement(selected.trackId)
+      .then((result) => { if (active) setLiked(result.viewer_liked); })
+      .catch(() => { if (active) setLiked(false); });
+    return () => { active = false; };
+  }, [selected.trackId]);
+
+  const toggleSelectedLike = async () => {
+    if (!selected.trackId || likeBusy) return;
+    setLikeBusy(true);
+    try {
+      if (liked) await unlikeTrack(selected.trackId);
+      else await likeTrack(selected.trackId);
+      setLiked(!liked);
+    } catch (error) {
+      setAudioError(error instanceof Error ? error.message : "Inicia sesión para indicar que te gusta.");
+    } finally {
+      setLikeBusy(false);
+    }
+  };
   const audioSource = selected.trackId ? `/api/tracks/${selected.trackId}/stream` : null;
 
   useEffect(() => {
-    const audio = audioRef.current;
-    if (!audio) return;
+    const media = activeMediaRef.current;
+    if (!media) return;
 
-    audio.volume = volume;
-    audio.muted = muted;
-    audio.playbackRate = playbackRate;
+    const inactiveMedia = isVideoSelected ? audioRef.current : videoRef.current;
+    if (inactiveMedia) {
+      inactiveMedia.pause();
+      inactiveMedia.removeAttribute("src");
+      inactiveMedia.load();
+    }
+
+    media.volume = volume;
+    media.muted = muted;
+    media.playbackRate = playbackRate;
 
     if (!audioSource) {
-      audio.pause();
-      audio.removeAttribute("src");
-      audio.load();
+      media.pause();
+      media.removeAttribute("src");
+      media.load();
       setCurrentTime(0);
       setAudioDuration(0);
       return;
     }
 
-    if (audio.getAttribute("src") !== audioSource) {
-      audio.src = audioSource;
-      audio.load();
+    if (media.getAttribute("src") !== audioSource) {
+      media.src = audioSource;
+      media.load();
     }
-  }, [audioSource, muted, playbackRate, volume]);
+  }, [activeMediaRef, audioSource, isVideoSelected, muted, playbackRate, volume]);
 
+  const catalogItems = useMemo(
+    () => catalogTracks.map(catalogTrackToMediaItem),
+    [catalogTracks],
+  );
+  const selectedArtist = artistDirectory.find((artist) =>
+    selected.artistId
+      ? artist.id === selected.artistId
+      : artist.display_name.trim().toLocaleLowerCase() === selected.creator.trim().toLocaleLowerCase(),
+  );
+  useEffect(() => {
+    if (!selected.artistId) {
+      setSelectedCreatorSlug(null);
+      return;
+    }
+    const directoryArtist = artistDirectory.find((artist) => artist.id === selected.artistId);
+    if (directoryArtist) {
+      setSelectedCreatorSlug(directoryArtist.slug);
+      return;
+    }
+
+    let active = true;
+    setSelectedCreatorSlug(null);
+    void fetchPublicUserById(selected.artistId)
+      .then((creator) => {
+        if (active) setSelectedCreatorSlug(creator.public_slug ?? creator.artist_slug);
+      })
+      .catch(() => {
+        if (active) setSelectedCreatorSlug(null);
+      });
+    return () => { active = false; };
+  }, [artistDirectory, selected.artistId]);
+
+  const selectedArtistHref = selectedArtist
+    ? `/artists/${selectedArtist.slug}`
+    : selectedCreatorSlug
+      ? `/artists/${selectedCreatorSlug}`
+      : null;
+  const availableItems = catalogItems.length > 0 ? catalogItems : items;
   const visibleItems = useMemo(() => {
-    return items.filter((item) => {
+    return availableItems.filter((item) => {
       const filterMatch = matchesFilter(item, activeFilter);
       const searchMatch = `${item.title} ${item.creator} ${item.type}`
         .toLowerCase()
         .includes(query.toLowerCase());
       return filterMatch && searchMatch;
     });
-  }, [activeFilter, query]);
+  }, [activeFilter, availableItems, query]);
+  const matchingTracks = useMemo(() => {
+    const searchTerm = query.trim().toLowerCase();
+    if (!searchTerm) return [];
+    return catalogTracks
+      .filter((track) =>
+        `${track.title} ${track.artist} ${track.media_kind}`.toLowerCase().includes(searchTerm),
+      )
+      .slice(0, 6);
+  }, [catalogTracks, query]);
 
   const shelves = [
     { title: "Music", eyebrow: "01 / Albums & singles", type: "Music" as const },
@@ -485,7 +715,7 @@ function MediaApp() {
     setActiveFilter(filter);
     if (filter === "All" || matchesFilter(selected, filter)) return;
 
-    const nextSelected = items.find((item) => matchesFilter(item, filter));
+    const nextSelected = availableItems.find((item) => matchesFilter(item, filter));
     if (nextSelected) {
       pendingResumeRef.current = null;
       clearPlaybackSnapshot();
@@ -520,27 +750,28 @@ function MediaApp() {
     }
     savePlaybackSnapshot(item, 0);
 
-    const audio = audioRef.current;
-    if (!audio) {
-      setAudioError("El reproductor de audio no está disponible.");
+    const media = item.type === "Movie" || item.type === "Series" ? videoRef.current : audioRef.current;
+    audioRef.current?.pause();
+    videoRef.current?.pause();
+    if (!media) {
+      setAudioError("El reproductor multimedia no está disponible.");
       setPlaying(false);
       return;
     }
 
-    audio.pause();
-    audio.src = `/api/tracks/${item.trackId}/stream`;
-    audio.volume = volume;
-    audio.muted = muted;
-    audio.playbackRate = playbackRate;
-    audio.load();
-    void audio.play().then(
+    media.src = `/api/tracks/${item.trackId}/stream`;
+    media.volume = volume;
+    media.muted = muted;
+    media.playbackRate = playbackRate;
+    media.load();
+    void media.play().then(
       () => {
         setPlaying(true);
         setAudioError(null);
       },
       () => {
         setPlaying(false);
-        setAudioError("No se pudo reproducir este archivo de audio.");
+        setAudioError("No se pudo reproducir este archivo multimedia.");
       },
     );
   };
@@ -551,27 +782,27 @@ function MediaApp() {
       return;
     }
 
-    const audio = audioRef.current;
-    if (!audio) {
-      setAudioError("El reproductor de audio no está disponible.");
+    const media = activeMediaRef.current;
+    if (!media) {
+      setAudioError("El reproductor multimedia no está disponible.");
       return;
     }
 
-    if (!audio.paused) {
-      audio.pause();
+    if (!media.paused) {
+      media.pause();
       setPlaying(false);
-      savePlaybackSnapshot(selected, audio.currentTime);
+      savePlaybackSnapshot(selected, media.currentTime);
       return;
     }
 
-    void audio.play().then(
+    void media.play().then(
       () => {
         setPlaying(true);
         setAudioError(null);
       },
       () => {
         setPlaying(false);
-        setAudioError("No se pudo reproducir este archivo de audio.");
+        setAudioError("No se pudo reproducir este archivo multimedia.");
       },
     );
   };
@@ -614,25 +845,114 @@ function MediaApp() {
             </IconButton>
           </div>
 
-          <label className="relative mx-auto flex h-11 w-full max-w-[620px] items-center rounded-full border border-border bg-card px-4 transition focus-within:border-foreground">
-            <Search size={18} className="shrink-0 text-muted-foreground" />
-            <input
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search anything"
-              className="h-full min-w-0 flex-1 bg-transparent px-3 text-sm outline-none placeholder:text-muted-foreground"
-            />
-            <kbd className="hidden rounded border border-border px-2 py-0.5 font-[DM_Mono] text-[10px] text-muted-foreground sm:block">⌘ K</kbd>
-          </label>
+          <div className="relative mx-auto w-full max-w-[620px]">
+            <label className="flex h-11 items-center rounded-full border border-border bg-card px-4 transition focus-within:border-foreground">
+              <Search size={18} className="shrink-0 text-muted-foreground" />
+              <input
+                value={query}
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                  setSearchOpen(true);
+                }}
+                onFocus={() => {
+                  if (query.trim()) setSearchOpen(true);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") setSearchOpen(false);
+                }}
+                placeholder="Buscar canciones, artistas o perfiles"
+                aria-label="Buscar canciones, artistas o perfiles"
+                className="h-full min-w-0 flex-1 bg-transparent px-3 text-sm outline-none placeholder:text-muted-foreground"
+              />
+              <kbd className="hidden rounded border border-border px-2 py-0.5 font-[DM_Mono] text-[10px] text-muted-foreground sm:block">⌘ K</kbd>
+            </label>
+            {searchOpen && query.trim() && (
+              <section
+                aria-label="Resultados de búsqueda"
+                className="absolute inset-x-0 top-[calc(100%+8px)] z-50 max-h-[min(70vh,460px)] overflow-y-auto rounded-xl border border-border bg-background p-3 shadow-2xl"
+              >
+                {searchError && (
+                  <p role="alert" className="mb-3 rounded-lg bg-red-500/10 p-3 text-xs text-red-500">
+                    {searchError}
+                  </p>
+                )}
+                {searchLoading && (
+                  <p className="px-2 py-2 text-xs text-muted-foreground">Buscando perfiles…</p>
+                )}
+                {searchArtists.length > 0 && (
+                  <div className="mb-3">
+                    <p className="mb-2 px-2 font-[DM_Mono] text-[9px] uppercase tracking-[0.16em] text-muted-foreground">
+                      Perfiles de artistas
+                    </p>
+                    <div className="space-y-1">
+                      {searchArtists.slice(0, 5).map((artist) => (
+                        <a
+                          key={artist.id}
+                          href={`/artists/${artist.slug}`}
+                          onClick={() => setSearchOpen(false)}
+                          className="flex items-center gap-3 rounded-lg px-2 py-2 transition hover:bg-secondary"
+                        >
+                          <span className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-full bg-secondary text-xs font-semibold">
+                            {artist.images[0]?.url ? (
+                              <img src={artist.images[0].url} alt="" className="size-full object-cover" />
+                            ) : (
+                              artist.display_name.slice(0, 1).toUpperCase()
+                            )}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-xs font-semibold">{artist.display_name}</span>
+                            <span className="mt-0.5 block truncate text-[10px] text-muted-foreground">
+                              {artist.creator_type} · {artist.followers_total} seguidores
+                            </span>
+                          </span>
+                        </a>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {matchingTracks.length > 0 && (
+                  <div>
+                    <p className="mb-2 px-2 font-[DM_Mono] text-[9px] uppercase tracking-[0.16em] text-muted-foreground">
+                      Canciones y contenido
+                    </p>
+                    <div className="space-y-1">
+                      {matchingTracks.map((track) => (
+                        <button
+                          type="button"
+                          key={track.id}
+                          onClick={() => {
+                            setSearchOpen(false);
+                            chooseItem(catalogTrackToMediaItem(track));
+                          }}
+                          className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left transition hover:bg-secondary"
+                        >
+                          <ImageWithFallback
+                            src={track.images[0]?.url ?? ""}
+                            alt=""
+                            className="size-9 shrink-0 rounded-md object-cover"
+                          />
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-xs font-semibold">{track.title}</span>
+                            <span className="mt-0.5 block truncate text-[10px] text-muted-foreground">
+                              {track.artist} · {track.media_kind}
+                            </span>
+                          </span>
+                          <Play size={14} className="shrink-0 text-muted-foreground" />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {!searchLoading && !searchError && searchArtists.length === 0 && matchingTracks.length === 0 && (
+                  <p className="px-2 py-3 text-xs text-muted-foreground">
+                    No se encontraron canciones ni perfiles para «{query.trim()}».
+                  </p>
+                )}
+              </section>
+            )}
+          </div>
 
           <div className="flex w-auto shrink-0 items-center justify-end gap-1 lg:w-[276px]">
-            <IconButton
-              label="Mensajes"
-              active={chatOpen}
-              onClick={() => setChatOpen((current) => !current)}
-            >
-              <MessageCircle size={19} />
-            </IconButton>
             <AccountMenu
               onOpenProfile={() => {
                 openProfile("profile");
@@ -683,9 +1003,6 @@ function MediaApp() {
             >
               <Library size={20} />
             </IconButton>
-            <IconButton label="Discover" active={discoverOpen} onClick={openDiscover}>
-              <Sparkles size={20} />
-            </IconButton>
           </nav>
           <div className="my-3 h-px w-8 shrink-0 bg-border" />
           <IconButton
@@ -700,12 +1017,38 @@ function MediaApp() {
           </IconButton>
         </aside>
 
+        <div className="fixed bottom-[104px] right-4 z-50 flex flex-col gap-2 sm:right-6">
+          <button
+            type="button"
+            aria-label="Abrir asistente Discover"
+            aria-pressed={discoverOpen}
+            onClick={openDiscover}
+            className={`inline-flex h-11 items-center gap-2 rounded-full border px-4 text-xs font-semibold shadow-lg transition ${discoverOpen ? "border-foreground bg-foreground text-background" : "border-border bg-background text-foreground hover:bg-secondary"}`}
+          >
+            <Sparkles size={16} /> IA / Discover
+          </button>
+          <button
+            type="button"
+            aria-label="Abrir mensajes"
+            aria-pressed={directMessagesOpen}
+            onClick={() => setDirectMessagesOpen(true)}
+            className="inline-flex h-11 items-center gap-2 rounded-full border border-border bg-background px-4 text-xs font-semibold text-foreground shadow-lg transition hover:bg-secondary"
+          >
+            <MessageCircle size={16} /> Mensajes
+          </button>
+        </div>
+
         <main
           className={`absolute bottom-[86px] left-0 right-0 top-[72px] overflow-y-auto md:left-[76px] ${
             detailsOpen ? "xl:right-[304px]" : ""
           }`}
         >
           <div className="mx-auto max-w-[1500px] px-4 pb-14 pt-5 md:px-7">
+            {catalogError && (
+              <p role="alert" className="mb-5 rounded-lg border border-red-500/30 bg-red-500/5 p-3 text-xs text-red-500">
+                Error al conectar con el catálogo: {catalogError}
+              </p>
+            )}
             {profileOpen ? (
               <UserProfile
                 initialSection={profileInitialSection}
@@ -752,7 +1095,9 @@ function MediaApp() {
                     Featured / {selected.type}
                   </p>
                   <h1 className="max-w-lg text-4xl font-semibold leading-[0.95] tracking-[-0.055em] md:text-6xl">{selected.title}</h1>
-                  <p className="mt-4 text-sm text-white/70">{selected.creator} · {selected.meta}</p>
+                  <p className="mt-4 text-sm text-white/70">
+                    {selectedArtistHref ? <a href={selectedArtistHref} className="underline-offset-4 hover:text-white hover:underline">{selected.creator}</a> : selected.creator} · {selected.meta}
+                  </p>
                   <div className="mt-6 flex items-center gap-3">
                     <button
                       onClick={togglePlayback}
@@ -762,8 +1107,8 @@ function MediaApp() {
                       {selected.type === "Live" ? "Watch live" : playing ? "Pause" : "Play now"}
                     </button>
                     <button
-                      onClick={() => setLiked(!liked)}
-                      aria-label="Save to library"
+                      onClick={() => void toggleSelectedLike()}
+                      aria-label="Me gusta"
                       className="group grid size-11 place-items-center rounded-full border border-white/40 bg-black/20 transition hover:border-red-500/70"
                     >
                       <Heart
@@ -877,9 +1222,11 @@ function MediaApp() {
             <div className="mt-5 flex items-start justify-between gap-3">
               <div>
                 <h2 className="text-xl font-semibold leading-tight tracking-[-0.035em]">{selected.title}</h2>
-                <p className="mt-1 text-xs text-muted-foreground">{selected.creator}</p>
+                {selectedArtistHref ? (
+                  <a href={selectedArtistHref} className="mt-1 block text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">{selected.creator}</a>
+                ) : <p className="mt-1 text-xs text-muted-foreground">{selected.creator}</p>}
               </div>
-              <IconButton label="Like" active={liked} onClick={() => setLiked(!liked)}>
+              <IconButton label="Me gusta" active={liked} onClick={() => void toggleSelectedLike()}>
                 <Heart
                   size={17}
                   fill={liked ? "currentColor" : "none"}
@@ -907,8 +1254,6 @@ function MediaApp() {
           </aside>
         )}
 
-        {chatOpen && <DirectMessagesPanel onClose={() => setChatOpen(false)} />}
-
         <footer className="fixed inset-x-0 bottom-0 z-40 grid h-[86px] grid-cols-[1fr_auto] items-center border-t border-border bg-background px-3 md:grid-cols-[1fr_1.4fr_1fr] md:px-5">
           <div className="flex min-w-0 items-center gap-3">
             <ImageWithFallback
@@ -918,11 +1263,13 @@ function MediaApp() {
             />
             <div className="min-w-0">
               <p className="truncate text-sm font-semibold">{selected.title}</p>
-              <p className="truncate text-[11px] text-muted-foreground">{selected.creator}</p>
+              {selectedArtistHref ? (
+                <a href={selectedArtistHref} className="block truncate text-[11px] text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">{selected.creator}</a>
+              ) : <p className="truncate text-[11px] text-muted-foreground">{selected.creator}</p>}
             </div>
             <button
-              onClick={() => setLiked(!liked)}
-              aria-label="Like"
+              onClick={() => void toggleSelectedLike()}
+              aria-label="Me gusta"
               className={`hidden text-muted-foreground transition-colors hover:text-red-500 sm:block ${
                 liked ? "text-red-500" : ""
               }`}
@@ -978,7 +1325,7 @@ function MediaApp() {
                     disabled={!audioDuration}
                     onChange={(event) => {
                       const time = Number(event.currentTarget.value);
-                      if (audioRef.current) audioRef.current.currentTime = time;
+                      if (activeMediaRef.current) activeMediaRef.current.currentTime = time;
                       setCurrentTime(time);
                       savePlaybackSnapshot(selected, time);
                     }}
@@ -1049,6 +1396,47 @@ function MediaApp() {
           }}
         />
 
+        <video
+          ref={videoRef}
+          preload="metadata"
+          playsInline
+          className={isVideoSelected && audioSource ? "fixed bottom-[96px] right-4 z-30 aspect-video w-[min(360px,calc(100vw-2rem))] rounded-xl border border-border bg-black object-contain shadow-2xl xl:right-[320px]" : "hidden"}
+          onLoadedMetadata={(event) => {
+            const duration = event.currentTarget.duration || 0;
+            setAudioDuration(duration);
+            const resumeAt = pendingResumeRef.current;
+            if (resumeAt !== null) {
+              const time = duration > 0 ? Math.min(resumeAt, duration) : resumeAt;
+              event.currentTarget.currentTime = time;
+              setCurrentTime(time);
+              pendingResumeRef.current = null;
+            }
+          }}
+          onTimeUpdate={(event) => {
+            const time = event.currentTarget.currentTime;
+            setCurrentTime(time);
+            if (selected.trackId) savePlaybackSnapshot(selected, time);
+          }}
+          onPlay={() => {
+            setPlaying(true);
+            if (selected.trackId) {
+              void recordTrackPlay(selected.trackId).catch((error: unknown) => {
+                console.error("No se pudo registrar la reproducción:", error);
+              });
+            }
+          }}
+          onEnded={() => {
+            setPlaying(false);
+            clearPlaybackSnapshot();
+          }}
+          onError={() => {
+            if (selected.trackId) {
+              setPlaying(false);
+              setAudioError("No se pudo cargar el vídeo subido.");
+            }
+          }}
+        />
+
         {audioError && (
           <p
             role="alert"
@@ -1057,6 +1445,8 @@ function MediaApp() {
             {audioError}
           </p>
         )}
+
+        {directMessagesOpen && <DirectMessagesPanel onClose={() => setDirectMessagesOpen(false)} />}
 
         {audioSettingsOpen && (
           <div
@@ -1160,9 +1550,36 @@ function LibraryPage({
   const [albums, setAlbums] = useState<StudioAlbum[]>([]);
   const [releases, setReleases] = useState<StudioRelease[]>([]);
   const [tracks, setTracks] = useState<CatalogTrack[]>([]);
+  const [availableTracks, setAvailableTracks] = useState<CatalogTrack[]>([]);
   const [following, setFollowing] = useState<ArtistDirectoryItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [playlistTitle, setPlaylistTitle] = useState("");
+  const [playlistDescription, setPlaylistDescription] = useState("");
+  const [playlistTrackId, setPlaylistTrackId] = useState("");
+  const [creatingPlaylist, setCreatingPlaylist] = useState(false);
+
+  async function submitPlaylist(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!playlistTitle.trim() || creatingPlaylist) return;
+    setCreatingPlaylist(true);
+    setError(null);
+    try {
+      const created = await createPlaylist({ title: playlistTitle.trim(), description: playlistDescription.trim() || undefined, track_ids: playlistTrackId ? [Number(playlistTrackId)] : [] });
+      setPlaylists((current) => [created, ...current]);
+      if (playlistTrackId) {
+        const selectedTrack = availableTracks.find((track) => track.id === Number(playlistTrackId));
+        if (selectedTrack) setTracks((current) => [...current.filter((track) => track.id !== selectedTrack.id), selectedTrack]);
+      }
+      setPlaylistTitle("");
+      setPlaylistDescription("");
+      setPlaylistTrackId("");
+    } catch (playlistError) {
+      setError(errorMessage(playlistError));
+    } finally {
+      setCreatingPlaylist(false);
+    }
+  }
 
   useEffect(() => {
     const syncUser = () => setUser(getCurrentUser());
@@ -1241,18 +1658,16 @@ function LibraryPage({
       const trackIds = new Set(
         ownedPlaylists.flatMap((playlist) => playlist.tracks.map((track) => track.track_id)),
       );
-      if (trackIds.size) {
-        try {
-          const catalogTracks = await fetchCatalogTracks();
-          if (!active) return;
-          setTracks(catalogTracks.filter((track) => trackIds.has(track.id)));
-        } catch (trackError) {
-          if (!active) return;
-          setTracks([]);
-          errors.push(errorMessage(trackError));
-        }
-      } else {
+      try {
+        const catalogTracks = await fetchCatalogTracks();
+        if (!active) return;
+        setTracks(catalogTracks.filter((track) => trackIds.has(track.id)));
+        setAvailableTracks(catalogTracks);
+      } catch (trackError) {
+        if (!active) return;
         setTracks([]);
+        setAvailableTracks([]);
+        errors.push(errorMessage(trackError));
       }
 
       if (active) {
@@ -1366,14 +1781,31 @@ function LibraryPage({
           </section>
         )}
 
+        <section className="mb-8">
+          <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <p className="font-[DM_Mono] text-[10px] uppercase tracking-[0.18em] text-muted-foreground">Tu colección</p>
+              <h3 className="mt-1 text-lg font-semibold">Playlists</h3>
+            </div>
+            {playlists.length > 0 && <span className="text-xs text-muted-foreground">{playlists.length} listas</span>}
+          </div>
+          {user && (
+            <form onSubmit={submitPlaylist} className="mb-4 grid gap-2 rounded-xl border border-border bg-card p-4 sm:grid-cols-[1fr_1fr_auto]">
+              <input aria-label="Nombre de la playlist" value={playlistTitle} onChange={(event) => setPlaylistTitle(event.target.value)} placeholder="Nombre de la playlist" maxLength={120} className="h-10 min-w-0 rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-foreground" />
+              <input aria-label="Descripción de la playlist" value={playlistDescription} onChange={(event) => setPlaylistDescription(event.target.value)} placeholder="Descripción (opcional)" maxLength={500} className="h-10 min-w-0 rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-foreground" />
+              <select aria-label="Primera pista" value={playlistTrackId} onChange={(event) => setPlaylistTrackId(event.target.value)} className="h-10 min-w-0 rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-foreground sm:col-span-2">
+                <option value="">Crear vacía (sin pista inicial)</option>
+                {availableTracks.map((track) => <option key={track.id} value={track.id}>{track.title} · {track.artist}</option>)}
+              </select>
+              <button type="submit" disabled={!playlistTitle.trim() || creatingPlaylist} className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-foreground px-4 text-sm font-semibold text-background transition hover:bg-red-500 disabled:opacity-40"><Plus size={15} />{creatingPlaylist ? "Creando…" : "Crear playlist"}</button>
+            </form>
+          )}
+          {playlists.length === 0 && user && !loading && <p className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">Aún no tienes playlists. Crea una arriba para empezar a organizar tus pistas.</p>}
+          {!user && <p className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">Inicia sesión para ver y crear tus playlists.</p>}
+        </section>
+
         {playlists.length > 0 && (
           <section className="mb-8">
-            <div className="mb-4">
-              <p className="font-[DM_Mono] text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
-                Playlists guardadas en backend
-              </p>
-              <h3 className="mt-1 text-lg font-semibold">Tus playlists</h3>
-            </div>
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
               {playlists.map((playlist) => {
                 const firstTrack = playlist.tracks
@@ -1461,7 +1893,7 @@ function LibraryPage({
             {following.map((artist) => (
               <a
                 key={artist.id}
-                href={`/${artist.slug}`}
+                href={`/artists/${artist.slug}`}
                 className="flex items-center gap-3 rounded-lg border border-border bg-card p-4 transition hover:border-foreground"
               >
                 <div className="grid size-11 shrink-0 place-items-center overflow-hidden rounded-full bg-secondary font-[DM_Mono] text-sm">
@@ -1528,10 +1960,8 @@ function studioReleaseToMediaItem(track: StudioRelease): MediaItem {
     image: track.images[0]?.url ?? "",
     meta: track.duration_secs > 0 ? formatDuration(track.duration_secs) : track.media_kind,
     status: track.status,
-    trackId:
-      track.source_kind === "LOCAL" && track.media_kind !== "VIDEO"
-        ? track.id
-        : undefined,
+    artistId: track.owner_id ?? undefined,
+    trackId: track.source_kind === "LOCAL" ? track.id : undefined,
   };
 }
 
@@ -1654,13 +2084,16 @@ export default function App() {
     return () => window.removeEventListener("popstate", syncPathname);
   }, []);
 
-  const artistRoute = pathname.match(/^\/artists\/(\d+)\/?$/);
-  if (artistRoute) {
-    return <ArtistPublicProfile userId={Number(artistRoute[1])} />;
+  const artistPath = pathname.match(/^\/artists\/([^/]+)\/?$/);
+  if (artistPath) {
+    if (/^\d+$/.test(artistPath[1])) {
+      return <ArtistPublicProfile userId={Number(artistPath[1])} />;
+    }
+    return <PublicProfileBySlug slug={artistPath[1]} />;
   }
-  const artistSlugRoute = pathname.match(/^\/(.+-\d+)\/?$/);
-  if (artistSlugRoute) {
-    return <ArtistPublicProfile slug={artistSlugRoute[1]} />;
+  const artistSlugRoute = pathname.match(/^\/([^/]+)\/?$/);
+  if (artistSlugRoute && artistSlugRoute[1] !== "artists") {
+    return <PublicProfileBySlug slug={artistSlugRoute[1]} />;
   }
   return <MediaApp />;
 }

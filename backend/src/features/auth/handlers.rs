@@ -172,6 +172,8 @@ pub async fn verify_2fa(
         .await
         .map_err(|e| AppError::Internal(format!("Error guardando sesión en Redis: {}", e)))?;
 
+    let public_slug = user.public_slug.clone();
+    let artist_slug = crate::features::artists::service::artist_slug_for(&user);
     Ok(Json(AuthTokenResponse {
         access_token: token,
         token_type: "Bearer".to_string(),
@@ -188,6 +190,9 @@ pub async fn verify_2fa(
             banner_image: user.banner_image,
             artist_application_status: user.artist_application_status,
             creator_type: user.creator_type,
+            allow_direct_messages: user.allow_direct_messages,
+            public_slug,
+            artist_slug,
             followers_total: 0,
             uri: format!("app:user:{}", user.id),
         },
@@ -270,6 +275,8 @@ async fn create_oauth_session_response(
         .await
         .map_err(|e| AppError::Internal(format!("Error guardando sesión en Redis: {}", e)))?;
 
+    let public_slug = user.public_slug.clone();
+    let artist_slug = crate::features::artists::service::artist_slug_for(&user);
     Ok(Json(AuthTokenResponse {
         access_token: token,
         token_type: "Bearer".to_string(),
@@ -286,6 +293,9 @@ async fn create_oauth_session_response(
             banner_image: user.banner_image,
             artist_application_status: user.artist_application_status,
             creator_type: user.creator_type,
+            allow_direct_messages: user.allow_direct_messages,
+            public_slug,
+            artist_slug,
             followers_total: 0,
             uri: format!("app:user:{}", user.id),
         },
